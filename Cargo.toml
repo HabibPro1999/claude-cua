@@ -9,12 +9,22 @@ license = "MIT"
 repository = "https://github.com/HabibPro1999/claude-cua"
 
 [workspace.dependencies]
+base64 = "0.23"
+cua-desktop = { path = "crates/desktop" }
+cua-observe = { path = "crates/observe" }
+cua-repl = { path = "crates/repl" }
 futures-util = "0.3"
+oxc_allocator = "0.164"
+oxc_ast = "0.164"
+oxc_parser = "0.164"
+oxc_span = "0.164"
 regex = "1"
+rquickjs = { version = "0.15", features = ["futures", "loader"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
 tokio = "1"
+tokio-util = "0.7"
 zbus = { version = "6.8", default-features = false, features = ["tokio"] }
 
 [workspace.lints.rust]
