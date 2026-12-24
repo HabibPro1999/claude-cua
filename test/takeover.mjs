@@ -2,7 +2,6 @@
 // Tab ownership test against the real extension: a tab held by a session whose server
 // was killed is taken by the next session, and a tab held by a running session is
 // refused until the caller asks for it. Opens a Chrome tab and closes it at the end.
-// On Linux, opening the tab can take focus.
 
 import { spawn } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";

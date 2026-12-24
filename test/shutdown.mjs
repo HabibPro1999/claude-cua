@@ -1,10 +1,9 @@
 #!/usr/bin/env node
 // Session-end cleanup test: when the MCP host goes away, claude-cua must close
 // unmarked agent tabs, keep deliverable tabs, and never close a tab it took over
-// from the user. Closes every test tab at the end. On Linux, creating the
-// initial Chrome tab can take focus.
+// from the user. Closes every test tab at the end.
 
-import { execFileSync, spawn } from "node:child_process";
+import { spawn } from "node:child_process";
 import { mkdtempSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
@@ -12,7 +11,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { openUserTab, closeTestTabs } from "./chrome.mjs";
+import { openUserTab, closeTestTabs, userTabs } from "./chrome.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const site = createServer(async (request, response) => {
@@ -61,8 +60,7 @@ server.stdin.end();
 await new Promise(resolve => server.on("exit", resolve));
 await new Promise(resolve => setTimeout(resolve, 1000));
 
-const tabs = JSON.parse(execFileSync("obu", ["user-tabs", "--session-id", `shutdown-check-${process.pid}`], { encoding: "utf8" }));
-const list = Array.isArray(tabs) ? tabs : tabs.result ?? tabs.tabs ?? [];
+const list = await userTabs();
 const find = id => list.find(tab => tab.id === id);
 const checks = [
   ["user tab still open", Boolean(find(ids.user))],

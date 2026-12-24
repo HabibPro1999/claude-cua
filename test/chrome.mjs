@@ -10,9 +10,14 @@ export async function openUserTab(url) {
   if (process.platform === "darwin") {
     osa(`tell application "Google Chrome" to make new tab at end of tabs of window 1 with properties {URL:"${url}"}`);
   } else {
-    // Check connectivity before opening a window that the test cannot close.
-    await userTabs();
-    execFileSync("google-chrome-stable", ["--new-tab", url], { timeout: 10000 });
+    // A tab that its session leaves behind belongs to the user from then on. Unlike a tab
+    // that Chrome's command line opens, it does not take the focus.
+    const backend = browser();
+    try {
+      const tab = await backend.request("createTab", {});
+      await backend.request("executeCdp", { tabId: tab.id, method: "Page.navigate", commandParams: { url } });
+      await backend.finalize([{ tabId: tab.id }]);
+    } finally { backend.close(); }
   }
 }
 

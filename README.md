@@ -308,7 +308,7 @@ npm run e2e         # end-to-end through MCP: a local site in Chrome, plus Calcu
 npm run e2e:background  # works in a Zenity dialog on a hidden workspace; you keep the focus
 npm run e2e:omarchy   # takes focus in a temporary Zenity dialog, no Chrome needed
 npm run e2e:takeover  # tab ownership between sessions, against the real extension
-npm run e2e:shutdown  # session-end cleanup (needs the obu CLI)
+npm run e2e:shutdown  # session-end cleanup, against the real extension
 npm run evals         # real model on the test pages (spends tokens; -- --only id --show)
 ```
 
