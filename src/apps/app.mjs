@@ -6,10 +6,14 @@ import { renderTreeDiff } from "../diff.mjs";
 import { withHints } from "../hints.mjs";
 import { maskSecrets } from "../secrets.mjs";
 import { isHyprland } from "./wayland.mjs";
+import { compactTree } from "./tree.mjs";
 import { withPasteboard } from "./pasteboard.mjs";
 import { clickMenu, menuItems, processRef, raiseWindow, windowNames } from "./system-events.mjs";
 
 const SETTLE_MS = 350;
+// One state stays well under the host's limit for a tool result (about 25k tokens).
+const MAX_STATE_CHARS = 32_000;
+const linux = process.platform === "linux";
 const DIRECTIONS = { u: "up", d: "down", l: "left", r: "right", up: "up", down: "down", left: "left", right: "right" };
 
 const APP_HINTS = {
@@ -101,6 +105,8 @@ export function searchLines(state, query, limit = 25) {
   return { total, matches };
 }
 
+const snapshotOptions = ({ textLimit, maxTreeNodes, maxTreeDepth, windowPlacement }) => ({ textLimit, maxTreeNodes, maxTreeDepth, windowPlacement });
+
 function snapshotArgs(options = {}) {
   const args = {};
   if (options.textLimit !== undefined) args.text_limit = options.textLimit;
@@ -108,6 +114,14 @@ function snapshotArgs(options = {}) {
   if (options.maxTreeDepth !== undefined) args.max_tree_depth = options.maxTreeDepth;
   if (options.windowPlacement !== undefined) args.window_placement = options.windowPlacement;
   return args;
+}
+
+/** What is printed of a state: whole lines up to the budget. */
+export function capState(text, maxChars = MAX_STATE_CHARS) {
+  if (text.length <= maxChars) return text;
+  const end = Math.max(0, text.lastIndexOf("\n", maxChars));
+  const left = text.slice(end + 1).split("\n").length;
+  return `${text.slice(0, end)}\n… ${left} more lines not shown. Search the whole window with app.find(text), ${linux ? "show only the controls with getAXState({ interactive: true }), " : ""}or raise { maxChars }.`;
 }
 
 function elementIndex(value, method) {
@@ -143,9 +157,22 @@ export function createApp({ app, call, io, sleep = ms => new Promise(resolve => 
   // emit: false does not become the base of the next diff.
   function present(text, options) {
     if (options.emit === false) return;
-    const diff = lastTree !== null && !options.disableDiffing ? renderTreeDiff(lastTree, text) : null;
-    lastTree = text;
-    io.write(diff ?? text, "cua.state");
+    const shown = capState(text, options.maxChars);
+    // The controls alone are shown whole, and are not the base of a later diff.
+    if (options.interactive) return io.write(shown, "cua.state");
+    const diff = lastTree !== null && !options.disableDiffing ? renderTreeDiff(lastTree, shown) : null;
+    lastTree = shown;
+    io.write(diff ?? shown, "cua.state");
+  }
+
+  // The state as text: compact on Linux (see compactTree), with keys and tokens masked.
+  async function readState(options = {}) {
+    if (options.interactive && !linux) throw new Error("getAXState({ interactive: true }) is available for Linux apps. Use app.find(text) to search a large window.");
+    const result = await call("get_app_state", { app, ...snapshotArgs(options) });
+    const raw = toolText(result);
+    const text = linux && !options.raw ? compactTree(raw, { interactive: Boolean(options.interactive) }) : raw;
+    noteProcess(raw);
+    return { result, text: options.secrets ? text : maskSecrets(text) };
   }
 
   // tab.typeText(target, text) and tab.pressKey(target, key) take a target first. Accept
@@ -174,8 +201,7 @@ export function createApp({ app, call, io, sleep = ms => new Promise(resolve => 
 
     async getAXState(options = {}) {
       await settle();
-      const raw = noteProcess(toolText(await call("get_app_state", { app, ...snapshotArgs(options) })));
-      const text = options.secrets ? raw : maskSecrets(raw);
+      const { text } = await readState(options);
       present(text, options);
       return text;
     },
@@ -216,7 +242,7 @@ export function createApp({ app, call, io, sleep = ms => new Promise(resolve => 
       const deadline = Date.now() + timeoutMs;
       const shown = Object.prototype.toString.call(query) === "[object RegExp]" ? String(query) : JSON.stringify(query);
       for (;;) {
-        const text = toolText(await call("get_app_state", { app, ...snapshotArgs(options) }));
+        const { text } = await readState({ ...snapshotOptions(options), secrets: true });
         const hit = searchLines(text, query, 1).matches[0]?.line ?? null;
         if (options.gone ? hit === null : hit !== null) return options.gone ? true : hit;
         const left = deadline - Date.now();
@@ -238,8 +264,7 @@ export function createApp({ app, call, io, sleep = ms => new Promise(resolve => 
 
     async getAXStateAndScreenshot(options = {}) {
       await settle();
-      const result = await call("get_app_state", { app, ...snapshotArgs(options) });
-      const state = options.secrets ? toolText(result) : maskSecrets(toolText(result));
+      const { result, text: state } = await readState(options);
       present(state, options);
       if (isHyprland) return { state, screenshot: await binding.getScreenshot(options) };
       const image = toolImages(result)[0];
@@ -252,8 +277,8 @@ export function createApp({ app, call, io, sleep = ms => new Promise(resolve => 
     /** Lines of the state that contain a text (or match a RegExp), each with the elements it is inside. */
     async find(query, options = {}) {
       await settle();
-      const raw = toolText(await call("get_app_state", { app, ...snapshotArgs(options) }));
-      const { total, matches } = searchLines(options.secrets ? raw : maskSecrets(raw), query, options.limit ?? 25);
+      const { text } = await readState({ ...snapshotOptions(options), secrets: options.secrets });
+      const { total, matches } = searchLines(text, query, options.limit ?? 25);
       if (options.emit !== false) {
         const shown = Object.prototype.toString.call(query) === "[object RegExp]" ? String(query) : JSON.stringify(query);
         io.write(total === 0

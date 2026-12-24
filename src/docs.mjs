@@ -73,15 +73,15 @@ Hyprland was not detected. For Omarchy window control, screenshots and input, st
 The Linux AT-SPI runtime can still inspect running applications with cua.listApps(), cua.getApp(id), app.getAXState() and app.find(text).` : isHyprland ? `## App (Omarchy / Hyprland)
 
 - Bind a running window by class from cua.listApps(). Launch it separately if needed.
+- Work in the background: every method without (focus) acts on the bound window where it is, also on a workspace that is not shown, and the user keeps the focus. A (focus) method needs app.focusWindow(title) first, which interrupts the user: use it only when nothing else works.
 - app.windows() → titles. app.focusWindow(title) accepts a unique substring and takes focus. Re-read state after switching.
-- app.getAXState({ emit?, disableDiffing?, textLimit?, maxTreeNodes?, maxTreeDepth? }) → AT-SPI tree for the most recently focused window, or window details if unavailable.
+- app.getAXState({ emit?, disableDiffing?, interactive?, maxChars = 32000, textLimit?, maxTreeNodes?, maxTreeDepth? }) → AT-SPI tree for the most recently focused window, or window details if unavailable. interactive: true = only the controls, for a big window.
 - app.find(text | RegExp, { limit? }) → [{ index, line, path }]. app.waitForText(text | RegExp, { gone?, timeoutMs? }) → matching line.
-- app.click(index), app.setValue(index, value), app.performSecondaryAction(index, name), app.scroll(index, "up" | "down" | "left" | "right", pages = 1) require AT-SPI support. Use app.find(), clicks or shortcuts for menus.
-- app.getScreenshot({ emit?, path? }) → PNG bytes. app.getAXStateAndScreenshot() → { state, screenshot }. Captures the visible window region, including overlays.
-- app.click([x, y], { mouseButton?: "left" | "right" | "middle", clickCount? }), app.drag([x1, y1], [x2, y2]) use screenshot pixels and move the real pointer.
-- app.typeText(text), app.pressKey("ctrl+s" | "Return" | ["ctrl+a", "BackSpace"]). Both accept an optional target first. Newlines can submit forms.
-- app.paste(text, { format?: "text" | "md" | "html" }) temporarily uses the clipboard and refuses complex selections it cannot restore.
-- Input and screenshots require the observed window to be focused. Avoid taking focus when the user is working.` : `## App (macOS)
+- app.click(index), app.setValue(index, value), app.scroll(index, "up" | "down" | "left" | "right", pages = 1), app.performSecondaryAction(index, name) require AT-SPI support. "showContextMenu" is a right click in Chromium and Electron apps. Use app.find(), clicks or shortcuts for menus.
+- app.typeText(text), app.pressKey("ctrl+s" | "Return" | ["ctrl+a", "BackSpace"]). Both accept an optional target first and go to the control the app has focused. Newlines can submit forms. For a field with an index, prefer app.setValue(index, text).
+- app.getScreenshot({ emit?, path? }) → PNG bytes. app.getAXStateAndScreenshot() → { state, screenshot }. Of a window without focus, the window alone: its open menus are not in the picture.
+- (focus) app.click([x, y], { mouseButton?: "left" | "right" | "middle", clickCount? }), app.click(index, { mouseButton?, clickCount? }), app.drag([x1, y1], [x2, y2]) use screenshot pixels and move the real pointer.
+- (focus) app.paste(text, { format?: "text" | "md" | "html" }) temporarily uses the clipboard and refuses complex selections it cannot restore.` : `## App (macOS)
 
 - app.getAXState({ emit?, disableDiffing?, textLimit?: number | "max", maxTreeNodes?, maxTreeDepth?, windowPlacement?: "agent_display" | "restore" }) → string
 - app.find(text | RegExp, { limit = 25 }) → [{ index, line, path }]   prints the element lines that match, each with the elements it is inside; use it in a large window instead of reading the whole state
@@ -100,7 +100,7 @@ Notes
 - Element lines look like "12 button Save ID: save, Secondary Actions: …"; the leading number is the index.
 - textLimit defaults to 500 characters per element. Use textLimit: 1000 or "max" to read long text (mail bodies, documents).
 - Coordinates are in the pixel space of app.getScreenshot().
-- Background input: if a Chromium/Electron window ignores clicks or keys, try clickMethod: "sky_click" and keyMethod: "sky_key". For a covered window, getAXState({ windowPlacement: "agent_display" }) parks it on an invisible display; "restore" brings it back (also automatic when the session ends).
+- Background input: if a Chromium/Electron window ignores clicks or keys, try clickMethod: "sky_click" and keyMethod: "sky_key". For a covered window, getAXState({ windowPlacement: "agent_display" }) parks it on an invisible display; "restore" brings it back (also automatic when the session ends). That needs OPEN_COMPUTER_USE_VIRTUAL_DISPLAY_ENABLED=true in the environment of the MCP server: ask the user.
 - Keys use xdotool-style names: "cmd+c" (or "super+c"), "Return", "BackSpace", "Page_Down", "KP_0", "F5". The runtime has no punctuation keys: pressKey(",") types the character, and a chord such as "cmd+," is not possible.
 - The tree shows the menu bar's titles but not the items inside a menu: use app.menu() and app.menuItems(). They and the window methods go through System Events; macOS asks the user once to allow it.`;
 

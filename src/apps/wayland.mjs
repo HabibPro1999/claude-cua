@@ -49,6 +49,20 @@ if (process.platform === "linux") adoptHyprlandSession();
 export const isHyprland = process.platform === "linux" &&
   Boolean(process.env.HYPRLAND_INSTANCE_SIGNATURE || /hyprland/i.test(process.env.XDG_CURRENT_DESKTOP));
 
+/** One request to Hyprland's control socket. Unlike hyprctl arguments, nobody else can read it. */
+export function hyprlandSocket(request, env = process.env) {
+  return new Promise((resolve, reject) => {
+    const socket = createConnection(path.join(runtimeDir(env), "hypr", String(env.HYPRLAND_INSTANCE_SIGNATURE), ".socket.sock"));
+    let reply = "";
+    socket.setEncoding("utf8");
+    socket.setTimeout(10_000, () => socket.destroy(new Error("no reply")));
+    socket.on("connect", () => socket.write(request));
+    socket.on("data", chunk => { reply += chunk; });
+    socket.on("end", () => resolve(reply));
+    socket.on("error", error => reject(new Error(`Hyprland cannot be reached (${error.message}). Run claude-cua doctor.`)));
+  });
+}
+
 export function runDesktop(command, args, input) {
   return new Promise((resolve, reject) => {
     const child = execFile(command, args, { encoding: "buffer", timeout: 10000, maxBuffer: 32 * 1024 * 1024 }, (error, stdout, stderr) => {

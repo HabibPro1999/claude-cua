@@ -9,19 +9,32 @@ import { parseListApps, toolText } from "../../src/apps/app.mjs";
 import { adoptHyprlandSession, readWaylandText, withWaylandClipboard } from "../../src/apps/wayland.mjs";
 
 function fixture() {
-  const editor = { class: "plain", mapped: true, title: "Report", pid: 13, address: "0xabc", at: [-600, 50], size: [500, 400], focusHistoryID: 0 };
-  const other = { ...editor, title: "Report copy", address: "0xdef", focusHistoryID: 1 };
-  const state = { active: editor, windows: [other, editor], title: editor.title, actions: [], commands: [] };
+  const editor = { class: "plain", mapped: true, title: "Report", pid: 13, address: "0xabc", at: [-600, 50], size: [500, 400], focusHistoryID: 0, stableId: "a1", workspace: { name: "2" } };
+  const other = { ...editor, title: "Report copy", address: "0xdef", focusHistoryID: 1, stableId: "a2" };
+  const state = { active: editor, windows: [other, editor], title: editor.title, tree: "  1 button Save", refuses: {}, shown: "2", actions: [], commands: [], sent: [] };
   const native = {
     async request(method, params) {
       state.actions.push(params);
-      return { content: [{ type: "text", text: `App=plain (pid 13)\nWindow: "${state.title}", App: plain.\n  1 button Save` }] };
+      const refusal = state.refuses[params.name]?.(params.arguments);
+      if (refusal) return { isError: true, content: [{ type: "text", text: refusal }] };
+      return { content: [{ type: "text", text: `App=plain (pid 13)\nWindow: "${state.title}", App: plain.\n${state.tree}` }] };
     },
   };
   const backend = new HyprlandBackend(native, async (program, args, input) => {
     state.commands.push([program, args, input]);
-    if (program === "hyprctl" && args[0] === "-j") return Buffer.from(JSON.stringify(args[1] === "clients" ? state.windows : state.active));
+    if (program === "hyprctl" && args[0] === "-j") {
+      return Buffer.from(JSON.stringify({ clients: state.windows, activewindow: state.active, monitors: [{ activeWorkspace: { name: state.shown } }], devices: { keyboards: [{ main: true, layout: "fr,us", variant: "" }] } }[args[1]]));
+    }
+    // A French keyboard: "a" is a key, "1" needs shift, "@" AltGr, and there is no "中".
+    if (program === "xkbcli") {
+      const row = { "U+0061": "24 AD01 1 French 1 [ ]", "U+0031": "10 AE01 1 French 2 [ Shift ]", "U+0040": "19 AE10 1 French 3 [ Mod5 LevelThree ]" }[args.at(-1)];
+      return Buffer.from(`KEYCODE  KEY NAME  LAYOUT\n${row ?? "24 AD01 1 French 2 [ Lock ]"}\n\n=== Access via Compose sequences ===\n`);
+    }
     return Buffer.from(program === "grim" ? "png" : "ok");
+  }, async request => {
+    const keys = [...request.matchAll(/mods = "([^"]*)", key = "([^"]*)", window = "address:(0x\w+)"/g)].map(([, mods, key, window]) => [mods, key, window]);
+    state.sent.push(...keys);
+    return keys.map(() => "ok").join("\n\n\n");
   });
   state.call = (name, args = {}) => backend.request("tools/call", { name, arguments: { app: "plain", ...args } });
   return state;
@@ -42,7 +55,7 @@ test("AT-SPI actions use the window PID and never reuse another window's tree", 
   const f = fixture();
   assert.match(toolText(await f.call("get_app_state")), /button Save/);
   await f.call("click", { element_index: "1" });
-  assert.deepEqual(f.actions[1].arguments, { app: "13", element_index: "1", click_method: "accessibility" });
+  assert.deepEqual(f.actions[1].arguments, { element_index: "1", click_method: "accessibility", app: "13" });
   f.title = "Other document";
   assert.match(toolText(await f.call("get_app_state")), /No matching AT-SPI/);
   await assert.rejects(f.call("set_value", { element_index: "1" }), /No matching AT-SPI/);
@@ -50,16 +63,85 @@ test("AT-SPI actions use the window PID and never reuse another window's tree", 
   assert.deepEqual(f.commands.at(-1), ["wtype", ["-"], "--literal"]);
 });
 
-test("no input or capture when focus changes, even within the same app", async () => {
+test("a window that lost the focus gets keys and captures itself; pointer and clipboard are refused", async () => {
   const f = fixture();
   await f.call("get_app_state");
-  f.active = f.windows[0];
-  for (const name of ["press_key", "type_text", "screenshot", "click", "paste"]) {
-    await assert.rejects(f.call(name), /not focused/);
-  }
+  f.active = f.windows[0]; // the same app's other window
+  await f.call("type_text", { text: "a1@\n" });
+  await f.call("press_key", { key: "ctrl+a" });
+  await f.call("press_key", { key: "ctrl+1" });
+  await f.call("press_key", { key: "shift+F5" });
+  assert.deepEqual(f.sent, [["", "code:24", "0xabc"], ["SHIFT", "code:10", "0xabc"], ["MOD5", "code:19", "0xabc"], ["", "Return", "0xabc"], ["CTRL", "code:24", "0xabc"], ["CTRL", "code:10", "0xabc"], ["SHIFT", "F5", "0xabc"]]);
+  await f.call("screenshot");
+  assert.deepEqual(f.commands.at(-1), ["grim", ["-s", "1", "-T", "a1", "-"], undefined]);
+  // Nothing is typed when a part of it cannot be.
+  await assert.rejects(f.call("type_text", { text: "a中" }), /no key for "中"/);
+  await assert.rejects(f.call("press_key", { key: "nosuchkey" }), /Unknown key/);
+  assert.equal(f.sent.length, 7);
+  await assert.rejects(f.call("click", { x: 1, y: 1 }), /not focused/);
+  await assert.rejects(f.call("drag", { from_x: 1, from_y: 1, to_x: 2, to_y: 2 }), /not focused/);
+  await assert.rejects(f.call("paste", { text: "x", format: "text" }), /not focused.*clipboard/);
+  assert.ok(f.commands.every(([program, args]) => program !== "wtype" && program !== "wl-copy" && args[0] !== "dispatch"));
+  // The characters typed are not on any command line.
+  assert.ok(f.commands.filter(([program]) => program === "xkbcli").length >= 95);
   f.windows.pop();
-  await assert.rejects(f.call("type_text"), /window is gone/);
-  assert.ok(f.commands.every(([program, args]) => program === "hyprctl" && args[0] === "-j"));
+  await assert.rejects(f.call("type_text", { text: "a" }), /window is gone/);
+});
+
+test("a window on a workspace that is not shown is kept drawing, and drawn again before it is read", async () => {
+  const f = fixture();
+  f.shown = "1";
+  f.active = { address: "0x1", pid: 99 };
+  f.windows[1].focusHistoryID = 1;
+  f.windows[0].focusHistoryID = 2;
+  await f.call("get_app_state");
+  await f.call("get_app_state");
+  const count = pattern => f.commands.filter(([, args]) => pattern.test(args.join(" "))).length;
+  assert.equal(count(/render_unfocused.*0xabc/), 1);
+  assert.equal(count(/-T a1 \/dev\/null/), 2);
+});
+
+test("text fields: Chromium's get the focus and are typed into, GTK's are set where they are", async () => {
+  const f = fixture();
+  f.tree = "\t0 frame Report Secondary Actions: doDefault, showContextMenu\n\t\t4 entry Message Secondary Actions: activate, showContextMenu";
+  await f.call("get_app_state");
+  f.active = { address: "0x1", pid: 99 };
+  await f.call("set_value", { element_index: "4", value: "a\na" });
+  assert.deepEqual(f.actions.at(-1), { name: "perform_secondary_action", arguments: { element_index: "4", action: "activate", app: "13" } });
+  // A new line in a composer must not send the message.
+  assert.deepEqual(f.sent.map(([mods, key]) => `${mods}+${key}`), ["CTRL+code:24", "+BackSpace", "+code:24", "SHIFT+Return", "+code:24"]);
+  await assert.rejects(f.call("set_value", { element_index: "4", value: "中" }), /Nothing was typed/);
+  assert.equal(f.sent.length, 5);
+  f.tree = "\t0 frame Report\n\t\t4 text Name Secondary Actions: activate";
+  await f.call("get_app_state");
+  await f.call("set_value", { element_index: "4", value: "中" });
+  assert.equal(f.actions.at(-1).name, "set_value");
+  await assert.rejects(f.call("click", { element_index: "4" }), /app\.setValue/);
+});
+
+test("scroll uses the element's own action, or the scroll bar of its pane and stops at its end", async () => {
+  const f = fixture();
+  f.tree = "\t0 frame Report\n\t\t1 scroll pane  Frame: {x: 0, y: 0, width: 300, height: 100}\n\t\t\t2 label Row\n\t\t\t3 scroll bar  Value: 0 Frame: {x: 290, y: 0, width: 10, height: 100}\n\t\t4 section  Secondary Actions: click, scrollDown, scrollUp\n\t\t\t5 static Log";
+  f.refuses.set_value = ({ value }) => (Number(value) > 120 ? "set_value could not verify 170: the control reads 120 (its range is 0 to 120; it clamps)" : null);
+  await f.call("get_app_state");
+  await f.call("scroll", { element_index: "2", direction: "down", pages: 1 });
+  await f.call("scroll", { element_index: "2", direction: "down", pages: 1 });
+  await f.call("scroll", { element_index: "2", direction: "up", pages: 1 });
+  assert.deepEqual(f.actions.slice(1).map(action => action.arguments.value), ["85", "170", "35"]);
+  await f.call("scroll", { element_index: "5", direction: "down", pages: 2 });
+  assert.deepEqual(f.actions.slice(-2).map(action => [action.arguments.element_index, action.arguments.action]), [["4", "scrollDown"], ["4", "scrollDown"]]);
+});
+
+test("a control without a press action is clicked with the pointer, where it shows, and only with the focus", async () => {
+  const f = fixture();
+  f.tree = "\t0 frame Report Frame: {x: 0, y: 0, width: 500, height: 400}\n\t\t1 check box Accept Frame: {x: 10, y: 20, width: 40, height: 20}\n\t\t2 scroll pane  Frame: {x: 0, y: 50, width: 500, height: 100}\n\t\t\t3 check box Hidden Frame: {x: 0, y: 300, width: 40, height: 20}";
+  f.refuses.click = () => "click_method 'accessibility' could not click the requested element: it offers no AT-SPI press (nothing was sent)";
+  await f.call("get_app_state");
+  await f.call("click", { element_index: "1" });
+  assert.match(f.commands.filter(([, args]) => args[0] === "dispatch")[0][1][1], /x = -570, y = 80/);
+  await assert.rejects(f.call("click", { element_index: "3" }), /scrolled out of view/);
+  f.active = { address: "0x1", pid: 99 };
+  await assert.rejects(f.call("click", { element_index: "1" }), /not focused.*cannot be pressed through accessibility/);
 });
 
 test("grim and Hyprland use the same logical coordinates, including negative monitor origins", async () => {

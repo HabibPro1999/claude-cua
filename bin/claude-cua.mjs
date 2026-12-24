@@ -47,8 +47,8 @@ async function doctor() {
         const windows = await clients();
         report(true, "Hyprland / Wayland", `${windows.length} mapped windows`);
       } catch (error) { report(false, "Hyprland", error.message); }
-    } else report(false, "Hyprland / Wayland", "Start the MCP host inside the Omarchy desktop session.");
-    for (const [name, pkg] of [["grim", "grim"], ["wtype", "wtype"], ["wl-copy", "wl-clipboard"], ["wl-paste", "wl-clipboard"]]) {
+    } else report(false, "Hyprland / Wayland", "No running Hyprland session of this user was found. Log in to the Omarchy desktop.");
+    for (const [name, pkg] of [["grim", "grim"], ["wtype", "wtype"], ["wl-copy", "wl-clipboard"], ["wl-paste", "wl-clipboard"], ["xkbcli", "libxkbcommon"]]) {
       const found = (process.env.PATH || "").split(path.delimiter).some(dir => {
         try { accessSync(path.join(dir, name), constants.X_OK); return true; } catch { return false; }
       });

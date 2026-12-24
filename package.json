@@ -22,6 +22,6 @@
   },
   "dependencies": {
     "acorn": "^8.19.0",
-    "open-computer-use": "1.0.0"
+    "open-computer-use": "1.1.7"
   }
 }
