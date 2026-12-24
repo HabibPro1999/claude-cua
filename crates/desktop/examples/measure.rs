@@ -10,8 +10,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let reader = Reader::connect().await?;
     for _ in 0..5 {
         let started = Instant::now();
-        let tree = reader.read(pid, |title| !title.is_empty(), Duration::from_secs(10)).await?;
+        let window = reader.read(pid, |title| !title.is_empty(), Duration::from_secs(10)).await?;
         let read = started.elapsed();
+        let tree = window.tree();
         let printing = Instant::now();
         let (full, controls) = (tree.render(View::Full), tree.render(View::Controls));
         println!(

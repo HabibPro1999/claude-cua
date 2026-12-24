@@ -1,12 +1,12 @@
 //! The views of a window and the answers a tree gives, on a small made-up window.
 
-use cua_desktop::{Element, FieldAccess, Point, Rect, Scroll, ScrollWith, State, Tree, View};
+use cua_desktop::{Element, FieldAccess, Point, Rect, Role, Scroll, ScrollWith, State, Tree, View};
 
 struct Builder(Vec<Element>, Vec<usize>);
 
 impl Builder {
     /// Add an element at a depth. The frame is x, y, width, height.
-    fn add(mut self, depth: usize, role: &str, name: &str, actions: &[&str], frame: [f64; 4]) -> Self {
+    fn add(mut self, depth: usize, role: Role, name: &str, actions: &[&str], frame: [f64; 4]) -> Self {
         self.1.truncate(depth);
         let index = self.0.len();
         if let Some(&parent) = self.1.last() {
@@ -14,7 +14,7 @@ impl Builder {
         }
         let [x, y, width, height] = frame;
         self.0.push(Element {
-            role: role.into(),
+            role,
             name: name.into(),
             states: [State::Sensitive].into_iter().collect(),
             actions: actions.iter().map(|&action| action.into()).collect(),
@@ -38,26 +38,26 @@ impl Builder {
 
 fn window() -> Tree {
     Builder(vec![], vec![])
-        .add(0, "frame", "Report", &["doDefault", "showContextMenu"], [0., 0., 600., 400.])
-        .add(1, "panel", "", &["doDefault", "showContextMenu"], [0., 0., 600., 400.])
-        .add(2, "push button", "Save", &["press", "showContextMenu"], [0., 0., 90., 30.])
-        .add(3, "static", "Save", &["clickAncestor"], [5., 5., 40., 20.])
-        .add(2, "mystery", "", &[], [0., 0., 0., 0.])
-        .add(2, "combo box", "Plan", &["open"], [0., 40., 90., 30.])
+        .add(0, Role::Frame, "Report", &["doDefault", "showContextMenu"], [0., 0., 600., 400.])
+        .add(1, Role::Panel, "", &["doDefault", "showContextMenu"], [0., 0., 600., 400.])
+        .add(2, Role::Button, "Save", &["press", "showContextMenu"], [0., 0., 90., 30.])
+        .add(3, Role::Static, "Save", &["clickAncestor"], [5., 5., 40., 20.])
+        .add(2, Role::Image, "", &[], [0., 0., 0., 0.])
+        .add(2, Role::ComboBox, "Plan", &["open"], [0., 40., 90., 30.])
         .with(|combo| combo.states = [State::Sensitive, State::Collapsed].into_iter().collect())
-        .add(2, "section", "", &["click", "showContextMenu"], [0., 80., 90., 30.])
-        .add(3, "static", "Open", &["clickAncestor"], [0., 80., 40., 30.])
-        .add(3, "static", "card", &["clickAncestor"], [40., 80., 40., 30.])
-        .add(2, "slider", "Volume", &["click", "decrement", "increment"], [0., 120., 90., 30.])
+        .add(2, Role::Section, "", &["click", "showContextMenu"], [0., 80., 90., 30.])
+        .add(3, Role::Static, "Open", &["clickAncestor"], [0., 80., 40., 30.])
+        .add(3, Role::Static, "card", &["clickAncestor"], [40., 80., 40., 30.])
+        .add(2, Role::Slider, "Volume", &["click", "decrement", "increment"], [0., 120., 90., 30.])
         .with(|slider| slider.value = Some("40".into()))
-        .add(2, "scroll pane", "", &[], [0., 160., 600., 100.])
-        .add(3, "list", "", &[], [0., 160., 600., 900.])
-        .add(4, "list item", "", &[], [0., 160., 600., 40.])
+        .add(2, Role::ScrollPane, "", &[], [0., 160., 600., 100.])
+        .add(3, Role::List, "", &[], [0., 160., 600., 900.])
+        .add(4, Role::ListItem, "", &[], [0., 160., 600., 40.])
         .with(|item| item.states = [State::Selected].into_iter().collect())
-        .add(5, "label", "Row 1", &[], [0., 160., 600., 40.])
-        .add(4, "list item", "", &[], [0., 600., 600., 40.])
-        .add(5, "label", "Row 2", &[], [0., 600., 600., 40.])
-        .add(3, "scroll bar", "", &[], [590., 160., 10., 100.])
+        .add(5, Role::Label, "Row 1", &[], [0., 160., 600., 40.])
+        .add(4, Role::ListItem, "", &[], [0., 600., 600., 40.])
+        .add(5, Role::Label, "Row 2", &[], [0., 600., 600., 40.])
+        .add(3, Role::ScrollBar, "", &[], [590., 160., 10., 100.])
         .with(|bar| bar.value = Some("12".into()))
         .tree()
 }
@@ -66,8 +66,8 @@ fn window() -> Tree {
 fn the_full_view_leaves_out_wrappers_implied_actions_and_repeated_text() {
     let expected = "\
 0 frame Report
-  2 push button Save
-  4 mystery
+  2 button Save
+  4 image
   5 combo box Plan (collapsed)
   6 section: Open card
   9 slider Volume Value: 40, Secondary Actions: decrement, increment
@@ -81,7 +81,7 @@ fn the_full_view_leaves_out_wrappers_implied_actions_and_repeated_text() {
 #[test]
 fn the_controls_view_keeps_what_can_be_operated() {
     let expected = "\
-2 push button Save
+2 button Save
 5 combo box Plan (collapsed)
 6 section: Open card
 9 slider Volume Value: 40, Secondary Actions: decrement, increment";
@@ -91,10 +91,10 @@ fn the_controls_view_keeps_what_can_be_operated() {
 #[test]
 fn a_disabled_control_says_so() {
     let tree = Builder(vec![], vec![])
-        .add(0, "push button", "Send", &["press"], [0.; 4])
+        .add(0, Role::Button, "Send", &["press"], [0.; 4])
         .with(|button| button.states = [].into_iter().collect())
         .tree();
-    assert_eq!(tree.render(View::Full), "0 push button Send (disabled)");
+    assert_eq!(tree.render(View::Full), "0 button Send (disabled)");
 }
 
 #[test]
@@ -109,9 +109,9 @@ fn a_point_is_the_middle_of_what_shows() {
 #[test]
 fn web_content_is_in_screen_pixels() {
     let web = Builder(vec![], vec![])
-        .add(0, "frame", "Page", &[], [0., 0., 600., 400.])
-        .add(1, "document web", "Page", &[], [0., 0., 1200., 800.])
-        .add(2, "push button", "Go", &[], [100., 700., 100., 40.])
+        .add(0, Role::Frame, "Page", &[], [0., 0., 600., 400.])
+        .add(1, Role::DocumentWeb, "Page", &[], [0., 0., 1200., 800.])
+        .add(2, Role::Button, "Go", &[], [100., 700., 100., 40.])
         .tree();
     assert_eq!(web.visible_center(2, 2.0), Some(Point { x: 75., y: 360. }));
 }
@@ -120,16 +120,16 @@ fn web_content_is_in_screen_pixels() {
 fn scrolling_uses_an_action_or_the_bar_of_the_pane() {
     assert_eq!(window().scroll_with(13, Scroll::Down), Some(ScrollWith::Bar { index: 16, value: 12., page: 100. }));
     assert_eq!(window().scroll_with(13, Scroll::Left), None);
-    let chromium = Builder(vec![], vec![]).add(0, "frame", "", &["scrollDown"], [0.; 4]).add(1, "link", "", &[], [0.; 4]).tree();
+    let chromium = Builder(vec![], vec![]).add(0, Role::Frame, "", &["scrollDown"], [0.; 4]).add(1, Role::Link, "", &[], [0.; 4]).tree();
     assert_eq!(chromium.scroll_with(1, Scroll::Down), Some(ScrollWith::Action { index: 0, action: "scrollDown" }));
 }
 
 #[test]
 fn a_field_is_focused_in_chromium_and_filled_in_gtk() {
-    let field = |root: &[&str], role: &str| {
-        Builder(vec![], vec![]).add(0, "frame", "", root, [0.; 4]).add(1, role, "", &["activate"], [0.; 4]).tree().field_access(1)
+    let field = |root: &[&str], role: Role| {
+        Builder(vec![], vec![]).add(0, Role::Frame, "", root, [0.; 4]).add(1, role, "", &["activate"], [0.; 4]).tree().field_access(1)
     };
-    assert_eq!(field(&["showContextMenu"], "entry"), Some(FieldAccess::Focus));
-    assert_eq!(field(&[], "entry"), Some(FieldAccess::Value));
-    assert_eq!(field(&[], "push button"), None);
+    assert_eq!(field(&["showContextMenu"], Role::Entry), Some(FieldAccess::Focus));
+    assert_eq!(field(&[], Role::Entry), Some(FieldAccess::Value));
+    assert_eq!(field(&[], Role::Button), None);
 }

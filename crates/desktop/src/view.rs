@@ -1,7 +1,10 @@
 //! How a tree is printed for the model. A browser window has more than a thousand elements,
 //! most of them unnamed wrappers and text that repeats its parent's name.
 
-use crate::element::{Element, Kind, State, Tree};
+use crate::{
+    element::{Element, Kind, Tree},
+    role::Role,
+};
 use std::fmt::Write as _;
 
 /// Deeper levels are printed at this one.
@@ -67,7 +70,7 @@ impl<'a> Printer<'a> {
     /// Text without anything of its own to operate or to look into.
     fn is_plain_text(&self, index: usize) -> bool {
         let element = &self.tree.elements[index];
-        matches!(element.role.as_str(), "label" | "static") && element.children.is_empty() && !element.is_pressable()
+        matches!(element.role, Role::Label | Role::Static) && element.children.is_empty() && !element.is_pressable()
     }
 
     fn full(&mut self, index: usize, depth: usize) {
@@ -101,7 +104,7 @@ impl<'a> Printer<'a> {
         let inner = if operable && (is_control || named || !words.is_empty()) {
             self.line(index, depth, &words);
             depth + 1
-        } else if element.role == "heading" && named {
+        } else if element.role == Role::Heading && named {
             self.line(index, depth, "");
             depth
         } else if element.kind() == Kind::Context && named && self.holds_control(index) {
@@ -146,7 +149,7 @@ impl<'a> Printer<'a> {
             out.push('\n');
         }
         // Writing to a String cannot fail.
-        let _ = write!(out, "{:indent$}{index} {}", "", element.role, indent = 2 * depth.min(MAX_INDENT));
+        let _ = write!(out, "{:indent$}{index} {}", "", element.role.name(), indent = 2 * depth.min(MAX_INDENT));
         if !element.name.is_empty() {
             let _ = write!(out, " {}", element.name);
         }
@@ -159,7 +162,7 @@ impl<'a> Printer<'a> {
         for label in element.states.labels() {
             let _ = write!(out, " ({label})");
         }
-        if element.kind() == Kind::Control && !element.states.has(State::Sensitive) {
+        if element.kind() == Kind::Control && !element.states.is_enabled() {
             out.push_str(" (disabled)");
         }
         for (at, action) in element.notable_actions().enumerate() {

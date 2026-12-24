@@ -11,6 +11,8 @@ repository = "https://github.com/HabibPro1999/claude-cua"
 [workspace.dependencies]
 futures-util = "0.3"
 regex = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 thiserror = "2"
 tokio = "1"
 zbus = { version = "6.8", default-features = false, features = ["tokio"] }

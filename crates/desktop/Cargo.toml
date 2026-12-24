@@ -1,6 +1,6 @@
 [package]
 name = "cua-desktop"
-description = "Reads the accessibility tree of a Linux app window, many elements at a time."
+description = "Reads and operates Linux app windows on Hyprland, without taking the focus."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -8,8 +8,10 @@ repository.workspace = true
 
 [dependencies]
 futures-util.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 thiserror.workspace = true
-tokio = { workspace = true, features = ["macros", "time"] }
+tokio = { workspace = true, features = ["io-util", "macros", "net", "process", "rt", "sync", "time"] }
 zbus.workspace = true
 
 [dev-dependencies]

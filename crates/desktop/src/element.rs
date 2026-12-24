@@ -1,5 +1,7 @@
 //! The elements of a window, and what can be told from them without asking the app again.
 
+use crate::role::Role;
+
 /// A position in window pixels.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Point {
@@ -28,6 +30,13 @@ impl Rect {
         let right = (self.x + self.width).min(other.x + other.width);
         let bottom = (self.y + self.height).min(other.y + other.height);
         Self { x, y, width: right - x, height: bottom - y }
+    }
+
+    /// Whether a click near the middle of `outer` lands on this rectangle.
+    fn fills(self, outer: Self) -> bool {
+        let (x, y) = (outer.x + outer.width / 2.0, outer.y + outer.height / 2.0);
+        let holds_middle = (self.x..=self.x + self.width).contains(&x) && (self.y..=self.y + self.height).contains(&y);
+        holds_middle && self.width * self.height >= outer.width * outer.height / 2.0
     }
 
     fn divided_by(self, scale: f64) -> Self {
@@ -61,6 +70,8 @@ states! {
     Collapsed = 5 => Some("collapsed"),
     /// Takes text.
     Editable = 7 => None,
+    /// Reacts to the user. Toolkits set this or [`State::Sensitive`].
+    Enabled = 8 => None,
     /// Its content is shown.
     Expanded = 10 => Some("expanded"),
     /// Has the keyboard focus.
@@ -99,6 +110,12 @@ impl States {
         self.0 >> state as u64 & 1 == 1
     }
 
+    /// Whether the element can be used now.
+    #[must_use]
+    pub const fn is_enabled(self) -> bool {
+        self.has(State::Enabled) || self.has(State::Sensitive)
+    }
+
     pub(crate) fn labels(self) -> impl Iterator<Item = &'static str> {
         State::ALL.iter().filter(move |state| self.has(**state)).filter_map(|state| state.label())
     }
@@ -126,15 +143,15 @@ pub enum Kind {
 /// One element of a window.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Element {
-    /// What the app calls it: "push button", "entry".
-    pub role: String,
+    /// What it is.
+    pub role: Role,
     /// Its accessible name.
     pub name: String,
     /// Its text or number, when that is not its name.
     pub value: Option<String>,
     /// Its states.
     pub states: States,
-    /// The names of the actions it offers.
+    /// The names of the actions it offers, in the app's order. A name can be empty.
     pub actions: Vec<String>,
     /// Where it is, when the app tells.
     pub frame: Option<Rect>,
@@ -146,6 +163,10 @@ pub struct Element {
 
 /// What a click does already.
 const PRESSES: &[&str] = &["activate", "check", "click", "jump", "open", "press", "toggle", "uncheck"];
+/// The actions that a click stands for. "clickAncestor" is Chromium's: something around the
+/// element handles the click.
+const CLICKS: &[&str] =
+    &["click", "press", "activate", "default.activate", "invoke", "select", "toggle", "open", "jump", "check", "clickancestor"];
 /// What Chromium lists on every element.
 const IMPLIED: &[&str] = &[
     "clickAncestor",
@@ -163,15 +184,60 @@ impl Element {
     /// What the element is good for, by its role.
     #[must_use]
     pub fn kind(&self) -> Kind {
-        match self.role.as_str() {
-            "check box" | "check menu item" | "combo box" | "entry" | "link" | "menu item" | "page tab" | "password text"
-            | "push button" | "push button menu" | "button" | "radio button" | "radio menu item" | "slider" | "spin button" | "switch"
-            | "terminal" | "text" | "toggle button" | "tree item" => Kind::Control,
-            "alert" | "article" | "dialog" | "document frame" | "document web" | "file chooser" | "form" | "internal frame"
-            | "landmark" | "list box" | "list item" | "menu" | "menu bar" | "notification" | "page tab list" | "popup menu"
-            | "status bar" | "table" | "table row" | "tool bar" | "tree" | "window" => Kind::Context,
-            "filler" | "group" | "grouping" | "group box" | "layered pane" | "panel" | "root pane" | "scroll pane" | "section"
-            | "split pane" | "static" | "unknown" | "viewport" => Kind::Wrapper,
+        match self.role {
+            Role::CheckBox
+            | Role::CheckMenuItem
+            | Role::ComboBox
+            | Role::Entry
+            | Role::Link
+            | Role::MenuItem
+            | Role::PageTab
+            | Role::PasswordText
+            | Role::Button
+            | Role::PushButtonMenu
+            | Role::RadioButton
+            | Role::RadioMenuItem
+            | Role::Slider
+            | Role::SpinButton
+            | Role::Switch
+            | Role::Terminal
+            | Role::Text
+            | Role::ToggleButton
+            | Role::TreeItem => Kind::Control,
+            Role::Alert
+            | Role::Article
+            | Role::Dialog
+            | Role::DocumentFrame
+            | Role::DocumentWeb
+            | Role::FileChooser
+            | Role::Form
+            | Role::InternalFrame
+            | Role::Landmark
+            | Role::ListBox
+            | Role::ListItem
+            | Role::Menu
+            | Role::MenuBar
+            | Role::Notification
+            | Role::PageTabList
+            | Role::PopupMenu
+            | Role::StatusBar
+            | Role::Table
+            | Role::TableRow
+            | Role::ToolBar
+            | Role::Tree
+            | Role::Window => Kind::Context,
+            Role::Filler
+            | Role::Grouping
+            | Role::LayeredPane
+            | Role::Panel
+            | Role::RootPane
+            | Role::ScrollPane
+            | Role::Section
+            | Role::SplitPane
+            | Role::Static
+            | Role::Unknown
+            | Role::Invalid
+            | Role::Viewport => Kind::Wrapper,
             _ => Kind::Content,
         }
     }
@@ -184,15 +250,30 @@ impl Element {
 
     /// The actions worth printing: not a plain click, and not what every element offers.
     pub(crate) fn notable_actions(&self) -> impl Iterator<Item = &str> {
-        self.actions.iter().map(String::as_str).filter(|action| !PRESSES.contains(action) && !IMPLIED.contains(action))
+        self.actions
+            .iter()
+            .map(String::as_str)
+            .filter(|action| !action.is_empty() && !PRESSES.contains(action) && !IMPLIED.contains(action))
     }
 
     fn offers(&self, action: &str) -> bool {
         self.actions.iter().any(|name| name == action)
     }
 
+    /// The place of the action that a click runs.
+    ///
+    /// In a text field "activate" is not a click: it submits the field in GTK 3, and does
+    /// nothing in GTK 4.
+    fn click_action(&self) -> Option<usize> {
+        let is_text = self.is_field() && self.role != Role::ComboBox || self.role == Role::SpinButton;
+        let names =
+            || self.actions.iter().map(|name| name.to_lowercase()).enumerate().filter(|(_, name)| !(is_text && name.contains("activate")));
+        let exact = names().find(|(_, name)| CLICKS.contains(&name.as_str()));
+        exact.or_else(|| names().find(|(_, name)| ["activate", "click", "press"].iter().any(|word| name.contains(word)))).map(|(at, _)| at)
+    }
+
     fn is_field(&self) -> bool {
-        matches!(self.role.as_str(), "entry" | "password text" | "text" | "combo box")
+        matches!(self.role, Role::Entry | Role::PasswordText | Role::Text | Role::ComboBox)
     }
 }
 
@@ -282,14 +363,36 @@ impl Tree {
         })
     }
 
+    /// The element and the place of its action that a click on `index` runs, or `None` when
+    /// only a pointer can click there.
+    ///
+    /// A wrapper around one element that fills it gives way to that element: a press on it
+    /// runs its own handlers but not those of what is inside, where a real click lands.
+    #[must_use]
+    pub fn click_target(&self, index: usize) -> Option<(usize, usize)> {
+        let element = self.get(index)?;
+        let own = element.click_action();
+        if let [child] = element.children[..]
+            && let Some(inside) = self.get(child)
+            && let Some(action) = inside.click_action()
+        {
+            let handles_it = !inside.actions[action].eq_ignore_ascii_case("clickAncestor");
+            let fills = inside.frame.zip(element.frame).is_some_and(|(inner, outer)| inner.fills(outer));
+            if own.is_none() || handles_it && fills {
+                return Some((child, action));
+            }
+        }
+        own.map(|action| (index, action))
+    }
+
     /// How to fill a text field, or `None` when the element is not one.
     #[must_use]
     pub fn field_access(&self, index: usize) -> Option<FieldAccess> {
         let element = self.get(index).filter(|element| element.is_field())?;
         let chromium = self.elements.first()?.offers("showContextMenu");
-        match (chromium, element.role.as_str()) {
+        match (chromium, element.role) {
             (true, _) => element.offers("activate").then_some(FieldAccess::Focus),
-            (false, "combo box") => None,
+            (false, Role::ComboBox) => None,
             (false, _) => Some(FieldAccess::Value),
         }
     }
@@ -303,7 +406,7 @@ impl Tree {
         self.get(index)?.frame?;
         let shown = self.ancestry(index).fold(window, |area, (at, element)| {
             // Only what scrolls clips; a menu can lie outside the element that opened it.
-            let clips = at == index || matches!(element.role.as_str(), "scroll pane" | "viewport" | "document web");
+            let clips = at == index || matches!(element.role, Role::ScrollPane | Role::Viewport | Role::DocumentWeb);
             match element.frame {
                 Some(frame) if clips && self.is_web(at) => area.intersection(frame.divided_by(scale)),
                 Some(frame) if clips => area.intersection(frame),
@@ -315,7 +418,7 @@ impl Tree {
     }
 
     fn is_web(&self, index: usize) -> bool {
-        self.ancestry(index).any(|(_, element)| element.role == "document web")
+        self.ancestry(index).any(|(_, element)| element.role == Role::DocumentWeb)
     }
 
     /// What scrolls at an element: an action that it or something around it offers, or the
@@ -328,7 +431,7 @@ impl Tree {
                 return Some(ScrollWith::Action { index: at, action: direction.action() });
             }
             std::iter::once(at).chain(element.children.iter().copied()).find_map(|bar| {
-                let element = self.get(bar).filter(|element| element.role == "scroll bar")?;
+                let element = self.get(bar).filter(|element| element.role == Role::ScrollBar)?;
                 let frame = element.frame.filter(|frame| (frame.height >= frame.width) == vertical)?;
                 let value = element.value.as_deref()?.parse().ok()?;
                 Some(ScrollWith::Bar { index: bar, value, page: if vertical { frame.height } else { frame.width } })
