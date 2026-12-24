@@ -63,6 +63,20 @@ function point(window, x, y) {
   return [window.at[0] + Math.floor(x), window.at[1] + Math.floor(y)];
 }
 
+// Chromium names a window differently for AT-SPI: "Page - Google Chrome" becomes
+// "Page - Audio playing - Google Chrome - Profile name". Such a name counts only when no
+// other window of the process fits it as well.
+function isTitleOf(name, window, others) {
+  if (name === undefined || name === window.title) return name === window.title;
+  const fits = ({ title }) => {
+    const cut = title.lastIndexOf(" - ");
+    if (cut < 1 || !name.startsWith(title.slice(0, cut))) return false;
+    const rest = name.slice(cut), app = title.slice(cut), at = rest.lastIndexOf(app);
+    return at >= 0 && (at === 0 || rest.startsWith(" - ")) && /^( - |$)/.test(rest.slice(at + app.length));
+  };
+  return fits(window) && !others.some(other => other.pid === window.pid && other.title.length >= window.title.length && fits(other));
+}
+
 export class HyprlandBackend {
   #observed = new Map();
 
@@ -304,7 +318,7 @@ export class HyprlandBackend {
     const state = toolText(result).replace(/\n+Screenshot omitted by include_screenshot=false/, "");
     // A process can own multiple windows. Never use indices from another one.
     const title = /^Window: "(.*)", App: .*\.$/m.exec(state)?.[1];
-    binding.accessible = !result.isError && state.includes(`(pid ${window.pid})`) && title === window.title;
+    binding.accessible = !result.isError && state.includes(`(pid ${window.pid})`) && isTitleOf(title, window, others);
     const header = `Hyprland ${window.class} [${window.focusHistoryID === 0 ? "focused" : "background"}] ${window.size.join("x")}${others.length ? `\nOther windows of this app: ${others.slice(0, 5).map(other => JSON.stringify(other.title)).join(", ")}${others.length > 5 ? ", …" : ""}` : ""}`;
     if (result.isError && !/appNotFound/.test(state)) {
       return textResult(`${header}\nWindow: ${JSON.stringify(window.title)}\nAT-SPI failed. Run cua.doctor() or use app.getScreenshot() and coordinates.`);

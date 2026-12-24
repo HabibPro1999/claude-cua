@@ -63,6 +63,23 @@ test("AT-SPI actions use the window PID and never reuse another window's tree", 
   assert.deepEqual(f.commands.at(-1), ["wtype", ["-"], "--literal"]);
 });
 
+test("a Chromium window is recognized by the longer name it gives AT-SPI, another one is not", async () => {
+  const f = fixture();
+  const reads = async (title, name, other = "Mail - Google Chrome") => {
+    f.windows[1].title = title; f.windows[0].title = other; f.title = name;
+    return /button Save/.test(toolText(await f.call("get_app_state")));
+  };
+  assert.ok(await reads("Inbox - Google Chrome", "Inbox - Google Chrome"));
+  assert.ok(await reads("Inbox - Google Chrome", "Inbox - Google Chrome - Sam Doe"));
+  assert.ok(await reads("Inbox - Google Chrome", "Inbox - Audio playing - Google Chrome - Sam - Doe"));
+  assert.ok(await reads("Inbox - Drafts - Google Chrome", "Inbox - Drafts - Google Chrome - Sam", "Inbox - Google Chrome"));
+  assert.ok(!await reads("Inbox - Google Chrome", "Mail - Google Chrome - Sam"));
+  assert.ok(!await reads("Inbox - Google Chrome", "Inbox 2 - Google Chrome - Sam"));
+  assert.ok(!await reads("Inbox - Google Chrome", "Inbox - Drafts - Google Chrome - Sam", "Inbox - Drafts - Google Chrome"));
+  assert.ok(!await reads("Inbox - Google Chrome", "Inbox - Google Chrome - Sam", "Inbox - Google Chrome"));
+  assert.ok(!await reads("Report", "Report - copy"));
+});
+
 test("a window that lost the focus gets keys and captures itself; pointer and clipboard are refused", async () => {
   const f = fixture();
   await f.call("get_app_state");
