@@ -1,5 +1,50 @@
 import { execFile } from "node:child_process";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { createConnection } from "node:net";
+import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+
+const runtimeDir = env => env.XDG_RUNTIME_DIR || `/run/user/${process.getuid?.() ?? 0}`;
+
+function processRuns(pid) {
+  try { process.kill(pid, 0); return true; } catch (error) { return error.code === "EPERM"; }
+}
+
+/**
+ * The user's running Hyprland session. An MCP host that was not started from the desktop
+ * (a systemd service, a server that outlived a login) has no Hyprland variables, or those
+ * of a session that is gone. The compositor leaves its process id and Wayland display in
+ * its runtime directory, so the session can be found without them.
+ * @returns {{ signature: string, display: string } | null}  null: none, or several to choose from
+ */
+export function findHyprlandSession(env = process.env, runs = processRuns) {
+  const root = path.join(runtimeDir(env), "hypr");
+  let names = [];
+  try { names = readdirSync(root); } catch { return null; }
+  const live = [];
+  for (const signature of names) {
+    try {
+      const [pid, display] = readFileSync(path.join(root, signature, "hyprland.lock"), "utf8").split("\n");
+      if (existsSync(path.join(root, signature, ".socket.sock")) && Number(pid) > 0 && runs(Number(pid)) && display) live.push({ signature, display: display.trim() });
+    } catch { /* not an instance directory */ }
+  }
+  return live.find(session => session.signature === env.HYPRLAND_INSTANCE_SIGNATURE) ?? (live.length === 1 ? live[0] : null);
+}
+
+// Child processes (hyprctl, grim, wtype, wl-copy, the app runtime) and the worker thread
+// read these from the environment.
+export function adoptHyprlandSession(env = process.env, runs = processRuns) {
+  const session = findHyprlandSession(env, runs);
+  if (!session) return null;
+  const moved = env.HYPRLAND_INSTANCE_SIGNATURE !== session.signature;
+  env.HYPRLAND_INSTANCE_SIGNATURE = session.signature;
+  if (moved || !env.WAYLAND_DISPLAY) env.WAYLAND_DISPLAY = session.display;
+  env.XDG_RUNTIME_DIR ||= runtimeDir(env);
+  env.XDG_CURRENT_DESKTOP ||= "Hyprland";
+  return session;
+}
+
+if (process.platform === "linux") adoptHyprlandSession();
 
 export const isHyprland = process.platform === "linux" &&
   Boolean(process.env.HYPRLAND_INSTANCE_SIGNATURE || /hyprland/i.test(process.env.XDG_CURRENT_DESKTOP));

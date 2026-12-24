@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { test } from "node:test";
 import { HyprlandBackend, waylandKey } from "../../src/backends/hyprland.mjs";
 import { browserRoots } from "../../src/backends/profiles.mjs";
 import { parseListApps, toolText } from "../../src/apps/app.mjs";
-import { readWaylandText, withWaylandClipboard } from "../../src/apps/wayland.mjs";
+import { adoptHyprlandSession, readWaylandText, withWaylandClipboard } from "../../src/apps/wayland.mjs";
 
 function fixture() {
   const editor = { class: "plain", mapped: true, title: "Report", pid: 13, address: "0xabc", at: [-600, 50], size: [500, 400], focusHistoryID: 0 };
@@ -108,4 +111,27 @@ test("Linux profile discovery honors XDG and Chrome directories", { skip: proces
   assert.ok(roots.some(p => p.root === "/custom/chromium"));
   assert.ok(roots.some(p => p.root === "/custom/google-chrome-beta"));
   assert.equal(browserRoots("/home/test", { CHROME_USER_DATA_DIR: "/data" })[0].root, "/data");
+});
+
+test("a host outside the desktop session finds the running Hyprland, and never guesses between two", t => {
+  const runtime = mkdtempSync(path.join(tmpdir(), "cua-hypr-"));
+  t.after(() => rmSync(runtime, { recursive: true, force: true }));
+  const instance = (name, pid, socket = true) => {
+    mkdirSync(path.join(runtime, "hypr", name), { recursive: true });
+    writeFileSync(path.join(runtime, "hypr", name, "hyprland.lock"), `${pid}\nwayland-${pid}\n`);
+    if (socket) writeFileSync(path.join(runtime, "hypr", name, ".socket.sock"), "");
+  };
+  const running = new Set([7, 8]);
+  const adopt = env => { const full = { XDG_RUNTIME_DIR: runtime, ...env }; adoptHyprlandSession(full, pid => running.has(pid)); return [full.HYPRLAND_INSTANCE_SIGNATURE, full.WAYLAND_DISPLAY]; };
+  assert.deepEqual(adopt({}), [undefined, undefined]);
+  instance("crashed", 5);
+  instance("starting", 8, false);
+  instance("live", 7);
+  assert.deepEqual(adopt({}), ["live", "wayland-7"]);
+  // Variables of a login that is over are replaced; those of the running one are kept.
+  assert.deepEqual(adopt({ HYPRLAND_INSTANCE_SIGNATURE: "crashed", WAYLAND_DISPLAY: "wayland-5" }), ["live", "wayland-7"]);
+  assert.deepEqual(adopt({ HYPRLAND_INSTANCE_SIGNATURE: "live", WAYLAND_DISPLAY: "wayland-9" }), ["live", "wayland-9"]);
+  instance("nested", 8);
+  assert.deepEqual(adopt({}), [undefined, undefined]);
+  assert.deepEqual(adopt({ HYPRLAND_INSTANCE_SIGNATURE: "nested" }), ["nested", "wayland-8"]);
 });
