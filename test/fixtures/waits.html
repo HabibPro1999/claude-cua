@@ -1,0 +1,17 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Waits</title>
+<label>Country <input id="country"></label>
+<span id="place"><label>City <input id="city"></label></span>
+<label>One <input></label> <label>Two <input></label> <label>Three <input></label> <label>Four <input></label> <label>Five <input></label>
+<button id="count">Clicked 0</button>
+<script>
+  // Filling the country loads its cities and builds the city field again: text typed
+  // into the old field before that is lost.
+  document.getElementById("country").addEventListener("input", async () => {
+    await (await fetch("/slow?ms=400")).json();
+    document.getElementById("place").innerHTML = '<label>City <input id="city" class="loaded"></label>';
+  });
+  let clicks = 0;
+  document.getElementById("count").addEventListener("click", event => { event.target.textContent = `Clicked ${++clicks}`; });
+</script>

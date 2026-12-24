@@ -5,6 +5,8 @@
   body { margin: 0; }
   button { display: block; width: 400px; height: 60px; }
   input { display: block; box-sizing: border-box; width: 400px; height: 60px; }
+  /* Inside the frame's 120 px, so that focusing it never scrolls the frame. */
+  textarea { position: absolute; right: 0; top: 70px; width: 100px; height: 30px; box-sizing: border-box; }
 </style>
 <button onclick="parent.postMessage('clicked', '*')">Cross button</button>
 <input aria-label="Cross field" oninput="parent.postMessage('typed ' + this.value, '*')">

@@ -138,7 +138,7 @@ export function createTab({ id, bridge, io, onClose, profile, onObserve, openPop
   const registry = new ElementRegistry();
   const state = {
     closed: false, url: "", mainFrameId: null, navigating: false, dialog: null, logs: [],
-    lastTree: null, dirty: false, lastActionAt: 0, actionSeq: 0, busySince: null, shotRatio: 1, shotOrigin: [0, 0], dpr: null, ready: null,
+    lastTree: null, settledFor: "read", filledAt: 0, lastActionAt: 0, actionSeq: 0, busySince: null, busyWaited: false, shotRatio: 1, shotOrigin: [0, 0], dpr: null, ready: null,
     // Dialogs from before this binding belong to an earlier one.
     dialogsSeen: Date.now(), dialogsHeldAt: 0, dialogScript: null,
     requests: new Map(), lastNetworkAt: 0, axCache: null,
@@ -340,8 +340,12 @@ export function createTab({ id, bridge, io, onClose, profile, onObserve, openPop
     if (state.dialog) throw new Error(`A JavaScript ${state.dialog.type} dialog is open (${JSON.stringify(state.dialog.message)}). Call tab.acceptDialog() or tab.dismissDialog() first.`);
   }
 
-  function acted() {
-    state.dirty = true;
+  function acted({ filledAt = 0 } = {}) {
+    // Requests that an earlier settle already waited for are not waited for again.
+    if (state.busyWaited) state.busySince = null;
+    state.busyWaited = false;
+    state.settledFor = null;
+    state.filledAt = filledAt;
     state.lastActionAt = Date.now();
     state.actionSeq++;
     // Requests from about the time of the action on are taken to be its result.
@@ -359,33 +363,48 @@ export function createTab({ id, bridge, io, onClose, profile, onObserve, openPop
     return false;
   }
 
-  // Wait for in-flight navigation, the requests the page started, and a quiet DOM, but
-  // only after an action.
-  async function settle() {
-    if (!state.dirty) return;
-    state.dirty = false;
+  // After an action, wait for the navigation and the requests it started, and for a quiet
+  // DOM. `use` says what comes next:
+  // - "read": the page is shown or a value is returned, and nobody looks a second time. The
+  //   page gets 150 ms to start something, then the DOM must be quiet for about 240 ms.
+  // - "act": another action on a locator, which looks for its element until it is there. A
+  //   page that asked the network for nothing gets 60 ms, and must be quiet for 80 ms.
+  // A read after an "act" settle still waits for the rest of its own time.
+  async function settle(use = "read") {
+    if (state.settledFor === "read" || state.settledFor === use) return;
+    const { actionSeq, lastActionAt } = state;
+    const acting = use === "act";
     const since = state.busySince ?? 0;
-    state.busySince = null;
-    const grace = state.lastActionAt + 150 - Date.now();
+    const grace = lastActionAt + (acting ? 60 : 150) - Date.now();
     if (grace > 0) await sleep(grace);
     const deadline = Date.now() + 15_000;
     while (state.navigating && !state.dialog && Date.now() < deadline) await sleep(50);
     state.navigating = false;
-    // Quiet: no request in flight and the mutation count unchanged for two polls in a row
-    // (about 240 ms). A busy DOM is given 2.5 s; a request in flight extends that to 6 s.
+    // Quiet: no request in flight and the mutation count unchanged for two polls in a row.
+    // A busy DOM is given 2.5 s; a request in flight extends that to 6 s.
     const started = Date.now();
     let last = null;
     let stable = 0;
     while (!state.dialog) {
       const busy = networkBusy({ since });
-      if (Date.now() - started >= (busy ? 6_000 : 2_500)) return;
+      if (Date.now() - started >= (busy ? 6_000 : 2_500)) break;
       const count = await evaluateValue(scripts.MUTATION_COUNT, { awaitPromise: false }).catch(() => null);
-      if (count === null || count < 0) return;
+      if (count === null || count < 0) break;
       stable = count === last && !busy ? stable + 1 : 0;
-      if (stable >= 2) return;
+      if (stable >= 2) break;
       last = count;
-      await sleep(120);
+      await sleep(acting && state.lastNetworkAt < since ? 40 : 120);
     }
+    if (state.actionSeq === actionSeq) { state.settledFor = use; state.busyWaited = true; }
+  }
+
+  // Filling a text field is over when the call returns: the page's own handlers have run.
+  // Unless they asked the network for something, the next action need not wait at all.
+  async function onlyFilled() {
+    if (!state.filledAt || state.settledFor !== null) return false;
+    const grace = state.lastActionAt + 25 - Date.now();
+    if (grace > 0) await sleep(grace);
+    return !state.navigating && !state.dialog && state.lastNetworkAt < state.filledAt;
   }
 
   // Repeat a check until it returns a truthy value. An error from the check (the page
@@ -638,7 +657,9 @@ export function createTab({ id, bridge, io, onClose, profile, onObserve, openPop
     if (!button) throw new Error(`mouseButton must be left, right, or middle; got ${JSON.stringify(mouseButton)}`);
     const modifiers = modifierMask(key);
     await browserCall("moveMouse", { tabId: id, x, y, waitForArrival: false }).catch(() => {});
-    await mouse("mouseMoved", x, y, { modifiers });
+    // Chrome answers a move with the next frame, which can take half a second in a covered
+    // window. The press that follows is handled after the move either way.
+    void cdp("Input.dispatchMouseEvent", { type: "mouseMoved", x, y, modifiers }).catch(() => {});
     for (let count = 1; count <= clickCount; count++) {
       await mouse("mousePressed", x, y, { button, buttons: BUTTON_BITS[button], clickCount: count, modifiers });
       if (durationMs > 0) await sleep(durationMs);
@@ -1095,13 +1116,14 @@ export function createTab({ id, bridge, io, onClose, profile, onObserve, openPop
     return Promise.all(backends.map(backend => callOn(backend, scripts.DESCRIBE).catch(() => "<detached>")));
   }
 
-  async function resolveOne(steps, options = {}) {
+  // `use`: what the element is for (see settle).
+  async function resolveOne(steps, options = {}, use = "read") {
     const { visible = true } = options;
     const timeoutMs = timeoutOf(options, DEFAULT_LOCATOR_TIMEOUT_MS);
     const deadline = Date.now() + timeoutMs;
     let found = [];
     for (let delay = 50; ; delay = Math.min(delay * 2, 400)) {
-      await settle();
+      if (use !== "act" || delay > 50 || !(await onlyFilled())) await settle(use);
       found = await resolveAll(steps);
       if (found.length > 1) {
         const described = await describeNodes(found.slice(0, 5));
@@ -1116,8 +1138,16 @@ export function createTab({ id, bridge, io, onClose, profile, onObserve, openPop
 
   function makeLocator(steps) {
     const add = step => makeLocator([...steps, step]);
-    const one = options => resolveOne(steps, options);
-    const info = async options => callOn(await one({ ...options, visible: false }), scripts.ELEMENT_INFO);
+    const one = options => resolveOne(steps, options, "act");
+    const read = options => resolveOne(steps, options, "read");
+    const info = async options => callOn(await read({ ...options, visible: false }), scripts.ELEMENT_INFO);
+    // Set a text field. The page has reacted when the call returns (see onlyFilled).
+    const setText = async (value, options) => {
+      const ref = await one(options);
+      const filledAt = Date.now();
+      await callOn(ref, scripts.SET_VALUE, [String(value)]);
+      acted({ filledAt });
+    };
     const locator = {
       [LOCATOR]: { steps, one },
       locator: css => add({ kind: "css", css: String(css) }),
@@ -1136,15 +1166,15 @@ export function createTab({ id, bridge, io, onClose, profile, onObserve, openPop
       async describe() { return describeNodes(await resolveAll(steps)); },
       async index(options) { return registry.indexFor(await one(options)); },
       async innerText(options) { return (await info(options)).text; },
-      async textContent(options) { return callOn(await one({ ...options, visible: false }), "function () { return this.textContent; }"); },
+      async textContent(options) { return callOn(await read({ ...options, visible: false }), "function () { return this.textContent; }"); },
       async inputValue(options) { return (await info(options)).value; },
-      async getAttribute(name, options) { return callOn(await one({ ...options, visible: false }), "function (name) { return this.getAttribute(name); }", [name]); },
+      async getAttribute(name, options) { return callOn(await read({ ...options, visible: false }), "function (name) { return this.getAttribute(name); }", [name]); },
       async isVisible() { const found = await resolveAll(steps); return found.length > 0 && (await callOn(found[0], scripts.ELEMENT_INFO)).visible; },
       async isEnabled(options) { return (await info(options)).enabled; },
       async isChecked(options) { return Boolean((await info(options)).checked); },
       // In the page's viewport, also for an element inside a frame.
-      async boundingBox(options) { const ref = await one({ ...options, visible: false }); return await nodeRect(ref).catch(() => null) ?? (await callOn(ref, scripts.ELEMENT_INFO)).box; },
-      async evaluate(fn, arg, options) { return callOn(await one({ ...options, visible: false }), `function (arg) { return (${fn.toString()})(this, arg); }`, [arg]); },
+      async boundingBox(options) { const ref = await read({ ...options, visible: false }); return await nodeRect(ref).catch(() => null) ?? (await callOn(ref, scripts.ELEMENT_INFO)).box; },
+      async evaluate(fn, arg, options) { return callOn(await read({ ...options, visible: false }), `function (arg) { return (${fn.toString()})(this, arg); }`, [arg]); },
       getAXState: (options = {}) => axState({ ...options, root: locator }),
       getText: (options = {}) => readText("text", [locator, options]),
       getMarkdown: (options = {}) => readText("markdown", [locator, options]),
@@ -1157,7 +1187,7 @@ export function createTab({ id, bridge, io, onClose, profile, onObserve, openPop
       async hover(options = {}) { await hoverTarget(nodeTarget(await one(options))); },
       async focus(options) { await nodeCdp(await one(options), "DOM.focus"); acted(); },
       async scrollIntoView(options) { await nodeCdp(await one({ ...options, visible: false }), "DOM.scrollIntoViewIfNeeded"); acted(); },
-      async fill(value, options) { await callOn(await one(options), scripts.SET_VALUE, [String(value)]); acted(); },
+      fill: setText,
       async selectOption(value, options) { const result = await callOn(await one(options), scripts.SET_VALUE, [String(value)]); acted(); return result; },
       async check(options) { await callOn(await one(options), scripts.SET_VALUE, ["true"]); acted(); },
       async uncheck(options) { await callOn(await one(options), scripts.SET_VALUE, ["false"]); acted(); },
@@ -1317,6 +1347,7 @@ export function createTab({ id, bridge, io, onClose, profile, onObserve, openPop
       guardDialog();
       state.navigating = true;
       state.busySince = Date.now();
+      state.busyWaited = false;
       const result = await cdp("Page.navigate", { url: String(url) }, timeoutOf(options, 30_000));
       if (result.errorText) { state.navigating = false; throw new Error(`Navigation to ${url} failed: ${result.errorText}`); }
       if (!result.loaderId) state.navigating = false; // same-document (fragment) navigation
@@ -1330,6 +1361,7 @@ export function createTab({ id, bridge, io, onClose, profile, onObserve, openPop
       await ready();
       state.navigating = true;
       state.busySince = Date.now();
+      state.busyWaited = false;
       await cdp("Page.reload", { ignoreCache: Boolean(options.ignoreCache) });
       const status = await waitForLoad(options.waitUntil, timeoutOf(options, 30_000));
       acted();
@@ -1530,6 +1562,7 @@ export function createTab({ id, bridge, io, onClose, profile, onObserve, openPop
     if (!entry) throw new Error(`No ${delta < 0 ? "previous" : "next"} history entry`);
     state.navigating = true;
     state.busySince = Date.now();
+    state.busyWaited = false;
     await cdp("Page.navigateToHistoryEntry", { entryId: entry.id });
     const status = await waitForLoad(options.waitUntil, timeoutOf(options, 30_000));
     acted();
