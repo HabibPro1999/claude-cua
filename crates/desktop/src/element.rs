@@ -1,14 +1,22 @@
 //! The elements of a window, and what can be told from them without asking the app again.
 
 use crate::role::Role;
+use serde::Deserialize;
 
-/// A position in window pixels.
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// A position in window pixels. It is written as `[x, y]`.
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+#[serde(from = "[f64; 2]")]
 pub struct Point {
     /// Distance from the left edge.
     pub x: f64,
     /// Distance from the top edge.
     pub y: f64,
+}
+
+impl From<[f64; 2]> for Point {
+    fn from([x, y]: [f64; 2]) -> Self {
+        Self { x, y }
+    }
 }
 
 /// A rectangle in window pixels.
@@ -287,7 +295,8 @@ pub enum FieldAccess {
 }
 
 /// A direction to scroll in.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Scroll {
     /// Towards the start.
     Up,

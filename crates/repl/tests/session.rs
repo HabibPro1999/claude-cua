@@ -122,6 +122,19 @@ async fn cancelled_code_cannot_act_afterwards() {
 }
 
 #[tokio::test]
+async fn a_call_cancelled_while_it_waits_never_runs() {
+    let session = start().await;
+    let cancel = CancellationToken::new();
+    let (_, waiting, ()) = tokio::join!(
+        eval(&session, "var ran = 'first'; await sleep(50)"),
+        session.run("ran = 'second'", Duration::from_secs(5), cancel.clone()),
+        async { cancel.cancel() }
+    );
+    assert_eq!(waiting.unwrap().text(), "Error: js call cancelled before it started.");
+    assert_eq!(eval(&session, "ran").await, "first");
+}
+
+#[tokio::test]
 async fn an_endless_loop_is_stopped_and_the_bindings_stay() {
     let session = start().await;
     let stopped = within(&session, 100, "var kept = 7; for (;;) {}").await;

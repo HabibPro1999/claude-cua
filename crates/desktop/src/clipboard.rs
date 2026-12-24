@@ -1,6 +1,7 @@
 //! Pasting without losing what the user had copied.
 
 use crate::{error::DesktopError, tools::Tools};
+use serde::Deserialize;
 use std::time::Duration;
 
 const TEXT: &str = "text/plain;charset=utf-8";
@@ -8,10 +9,12 @@ const TEXT: &str = "text/plain;charset=utf-8";
 const PASTE: Duration = Duration::from_millis(350);
 
 /// What the pasted text is.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum PasteFormat {
-    /// Plain text.
+    /// Plain text, which Markdown is as well.
     #[default]
+    #[serde(alias = "md")]
     Text,
     /// HTML, for editors that take formatting.
     Html,

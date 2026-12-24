@@ -5,11 +5,13 @@ use crate::{
     element::Point,
     error::DesktopError,
 };
+use serde::Deserialize;
 use std::time::Duration;
 use tokio::time::sleep;
 
 /// A mouse button.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Button {
     /// The main button.
     #[default]

@@ -3,7 +3,7 @@
 
 use crate::{
     engine::{self, Command, Ended},
-    output::Output,
+    output::{Collector, Output},
 };
 use std::{fmt, pin::Pin, sync::Arc, sync::atomic::AtomicBool, sync::atomic::Ordering, thread, time::Duration};
 use tokio::sync::{Mutex, mpsc, oneshot, watch};
@@ -98,7 +98,14 @@ impl Session {
     /// # Errors
     /// When the session has ended. An error of the code is part of the output.
     pub async fn run(&self, code: &str, limit: Duration, cancelled: CancellationToken) -> Result<Output, SessionError> {
-        let _turn = self.turn.lock().await;
+        let _turn = tokio::select! {
+            biased;
+            () = cancelled.cancelled() => {
+                let message = format!("Error: {} before it started.", Reason::Cancelled);
+                return Ok(Collector::default().finish(Err(message)));
+            }
+            turn = self.turn.lock() => turn,
+        };
         let (done, mut ended) = oneshot::channel();
         self.commands.send(Command::Run { code: code.to_owned(), done }).map_err(|_| SessionError::Closed)?;
         let reason = tokio::select! {
