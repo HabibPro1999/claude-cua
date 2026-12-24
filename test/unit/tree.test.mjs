@@ -53,6 +53,9 @@ test("a point is the middle of what shows of an element, in the window's own pix
   assert.equal(elementPoint(STATE, 14, [600, 400]), null); // scrolled out of its pane
   assert.equal(elementPoint(STATE, 2, [900, 400]), null); // frames of another window
   assert.equal(elementPoint(STATE, 4, [600, 400]), null); // no frame
+  // On a monitor with scale 2, web content is in screen pixels and the window is not.
+  const web = [`\t0 frame Page${frame(0, 0, 600, 400)}`, `\t\t1 document web Page${frame(0, 0, 1200, 800)}`, `\t\t\t2 push button Go${frame(100, 700, 100, 40)}`].join("\n");
+  assert.deepEqual(elementPoint(web, 2, [600, 400], 2), { x: 75, y: 360 });
 });
 
 test("a long state is cut at a line and says how to go on", () => {

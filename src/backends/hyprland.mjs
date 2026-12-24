@@ -36,17 +36,24 @@ const characters = { plus: "+", comma: ",", period: ".", slash: "/", minus: "-",
 const hyprModifiers = { ctrl: "CTRL", shift: "SHIFT", alt: "ALT", logo: "SUPER" };
 const BATCH = 50;
 
-export function waylandKey(chord) {
+function parseKey(chord) {
   const parts = String(chord).trim().replace(/(^|\+)\+$/, "$1plus").split("+");
   const key = parts.pop().toLowerCase();
   if (!key) throw new Error("Expected a key name, for example ctrl+a or Return.");
-  const args = parts.flatMap(part => {
-    const name = modifiers[part.toLowerCase()];
-    if (typeof name !== "string") throw new Error(`Unknown modifier ${part}. Use ctrl, shift, alt or super.`);
-    return ["-M", name];
+  const mods = parts.map(part => {
+    const name = Object.hasOwn(modifiers, part.toLowerCase()) ? modifiers[part.toLowerCase()] : undefined;
+    if (!name) throw new Error(`Unknown modifier ${part}. Use ctrl, shift, alt or super.`);
+    return name;
   });
-  const symbol = Object.hasOwn(keyNames, key) ? keyNames[key] : key;
-  return [...args, "-k", symbol];
+  return { mods, symbol: Object.hasOwn(keyNames, key) ? keyNames[key] : key };
+}
+
+// The modifiers are released by hand: wtype leaves that to the end of its virtual keyboard,
+// which Chromium does not notice. Text typed after "ctrl+a" then ran as ctrl shortcuts, and
+// a "w" in it closed the window.
+export function waylandKey(chord) {
+  const { mods, symbol } = parseKey(chord);
+  return [...mods.flatMap(name => ["-M", name]), "-k", symbol, ...mods.flatMap(name => ["-m", name])];
 }
 
 function point(window, x, y) {
@@ -112,9 +119,8 @@ export class HyprlandBackend {
   }
 
   async #chordKey(chord) {
-    const args = waylandKey(chord);
-    const mods = args.flatMap((arg, i) => (args[i - 1] === "-M" ? [hyprModifiers[arg]] : []));
-    const symbol = args.at(-1);
+    const { mods: names, symbol } = parseKey(chord);
+    const mods = names.map(name => hyprModifiers[name]);
     const named = namedKeys.get(symbol.toLowerCase());
     if (named) return { mods, key: named };
     const char = characters[symbol] ?? symbol;
@@ -247,7 +253,8 @@ export class HyprlandBackend {
     }
     const why = plain ? "This control cannot be pressed through accessibility" : "Other buttons and multiple clicks use the pointer";
     const active = focused ? await this.#requireFocus(target) : await this.#requireFocus(target, `${why} (the keyboard may reach it: app.pressKey("Tab"), then "space")`);
-    const at = elementPoint(observed.state, args.element_index, active.size);
+    const monitors = JSON.parse(await this.run("hyprctl", ["-j", "monitors"]));
+    const at = elementPoint(observed.state, args.element_index, active.size, monitors.find(monitor => monitor.id === active.monitor)?.scale);
     if (!at) throw new Error(`${why}, and the app does not tell where it is on screen, or it is scrolled out of view. Scroll to it, or use [x, y] from app.getScreenshot().`);
     return this.#pointer(active, "click", { ...args, ...at });
   }
@@ -273,7 +280,14 @@ export class HyprlandBackend {
             await delay(12);
           }
         } else await delay(35);
-      } finally { await press("up"); }
+      } finally {
+        await press("up");
+        // Hyprland sends the button without the end-of-event mark that apps wait for, so the
+        // release would arrive with the next pointer event, whenever that is: send one.
+        const [x, y] = end || start;
+        await move([x + (x > window.at[0] ? -1 : 1), y]);
+        await move([x, y]);
+      }
     }
   }
 

@@ -156,13 +156,15 @@ test("grim and Hyprland use the same logical coordinates, including negative mon
   assert.match(dispatch[0], /x = -570, y = 70/);
   assert.match(dispatch[1], /mouse:273.*down.*address:0xabc/);
   assert.match(dispatch[2], /mouse:273.*up.*address:0xabc/);
+  // Without a pointer event after it, the app does not see the release.
+  assert.deepEqual(dispatch.slice(3), ["hl.dsp.cursor.move({ x = -571, y = 70 })", "hl.dsp.cursor.move({ x = -570, y = 70 })"]);
 });
 
 test("wtype accepts Linux chords and maps Cmd to Ctrl while keeping Super separate", () => {
-  assert.deepEqual(waylandKey("cmd+,"), ["-M", "ctrl", "-k", "comma"]);
-  assert.deepEqual(waylandKey("Super+ArrowUp"), ["-M", "logo", "-k", "Up"]);
-  assert.deepEqual(waylandKey("ctrl+shift+V"), ["-M", "ctrl", "-M", "shift", "-k", "v"]);
-  assert.deepEqual(waylandKey("ctrl++"), ["-M", "ctrl", "-k", "plus"]);
+  assert.deepEqual(waylandKey("cmd+,"), ["-M", "ctrl", "-k", "comma", "-m", "ctrl"]);
+  assert.deepEqual(waylandKey("Super+ArrowUp"), ["-M", "logo", "-k", "Up", "-m", "logo"]);
+  assert.deepEqual(waylandKey("ctrl+shift+V"), ["-M", "ctrl", "-M", "shift", "-k", "v", "-m", "ctrl", "-m", "shift"]);
+  assert.deepEqual(waylandKey("ctrl++"), ["-M", "ctrl", "-k", "plus", "-m", "ctrl"]);
   assert.throws(() => waylandKey("oops+v"), /Unknown modifier/);
 });
 

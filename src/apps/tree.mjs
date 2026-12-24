@@ -142,11 +142,17 @@ export function fieldAccess(state, index) {
   return node.role === "combo box" ? null : "value";
 }
 
+function inWebContent(node) {
+  for (let current = node; current; current = current.parent) if (current.role === "document web") return true;
+  return false;
+}
+
 /**
  * The middle of the part of an element that shows, in window pixels, or null when the
  * state does not tell (the frames are not relative to this window) or nothing of it shows.
+ * Chromium gives the frames of web content in screen pixels: `scale` is the monitor's.
  */
-export function elementPoint(state, index, [width, height]) {
+export function elementPoint(state, index, [width, height], scale = 1) {
   const { nodes, roots } = parseTree(state);
   const node = find(nodes, index);
   const root = roots[0]?.frame;
@@ -155,7 +161,8 @@ export function elementPoint(state, index, [width, height]) {
   for (let current = node; current; current = current.parent) {
     // Only what scrolls clips; a menu can lie outside the element that opened it.
     if (!current.frame || (current !== node && !["scroll pane", "viewport", "document web"].includes(current.role))) continue;
-    const [x, y, w, h] = current.frame;
+    const web = scale !== 1 && inWebContent(current);
+    const [x, y, w, h] = web ? current.frame.map(value => value / scale) : current.frame;
     [left, top, right, bottom] = [Math.max(left, x), Math.max(top, y), Math.min(right, x + w), Math.min(bottom, y + h)];
   }
   return right - left >= 1 && bottom - top >= 1 ? { x: (left + right) / 2 - root[0], y: (top + bottom) / 2 - root[1] } : null;
