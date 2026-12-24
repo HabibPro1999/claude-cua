@@ -1,0 +1,31 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.4.0"
+edition = "2024"
+license = "MIT"
+repository = "https://github.com/HabibPro1999/claude-cua"
+
+[workspace.dependencies]
+futures-util = "0.3"
+regex = "1"
+thiserror = "2"
+tokio = "1"
+zbus = { version = "6.8", default-features = false, features = ["tokio"] }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+
+[workspace.lints.clippy]
+all = { level = "deny", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+unwrap_used = "deny"
+expect_used = "warn"
+panic = "deny"
+
+[profile.release]
+lto = "thin"
+strip = true
