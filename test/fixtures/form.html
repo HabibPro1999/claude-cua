@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>CUA Test Page</title>
+  <style>
+    body { font: 16px system-ui, sans-serif; margin: 24px; }
+    .row { margin: 8px 0; }
+    #long li { height: 40px; }
+    #editor { border: 1px solid #888; min-height: 40px; padding: 4px; }
+  </style>
+</head>
+<body>
+  <h1>CUA Test Page</h1>
+  <form id="form" onsubmit="event.preventDefault(); save();">
+    <div class="row"><label for="email">Email</label> <input id="email" type="email" placeholder="you@example.com"></div>
+    <div class="row"><label for="notes">Notes</label> <textarea id="notes"></textarea></div>
+    <div class="row"><label for="plan">Plan</label>
+      <select id="plan" onchange="window.planChanges = (window.planChanges ?? 0) + 1"><option value="free">Free</option><option value="pro">Pro</option><option value="team">Team</option></select>
+    </div>
+    <div class="row"><label><input id="terms" type="checkbox"> Accept terms</label></div>
+    <div class="row"><button type="submit" data-testid="save">Save</button> <button type="button" onclick="ask()">Delete all</button></div>
+  </form>
+  <p id="status" role="status">Nothing saved yet</p>
+  <div id="editor" contenteditable="true" aria-label="Editor"></div>
+  <div class="row"><input id="upload" type="file" aria-label="Upload"> <span id="upload-name"></span></div>
+  <!-- A chat composer: Enter sends, shift+Enter is a new line. -->
+  <div id="chat" contenteditable="true" aria-label="Message" style="border: 1px solid #888; min-height: 40px; padding: 4px"></div>
+  <!-- No box: this button, and the options of the closed Plan select. -->
+  <button type="button" id="hidden-action" style="display: none" onclick="document.getElementById('status').textContent = 'hidden action ran'">Hidden action</button>
+  <p><a href="/second.html">Go to second page</a></p>
+  <ul id="long"></ul>
+  <script>
+    function save() {
+      const email = document.getElementById("email").value;
+      const plan = document.getElementById("plan").value;
+      const terms = document.getElementById("terms").checked;
+      document.getElementById("status").textContent = `Saved ${email} plan=${plan} terms=${terms}`;
+      console.log("saved", email);
+    }
+    function ask() {
+      const ok = confirm("Delete everything?");
+      document.getElementById("status").textContent = ok ? "Deleted" : "Kept";
+    }
+    document.getElementById("upload").addEventListener("change", e => {
+      document.getElementById("upload-name").textContent = `Uploaded ${[...e.target.files].map(f => f.name).join(",")}`;
+    });
+    document.getElementById("notes").addEventListener("keydown", e => {
+      if (e.key === "Enter" && e.metaKey) document.getElementById("status").textContent = "cmd+enter pressed";
+    });
+    window.sent = 0;
+    document.getElementById("chat").addEventListener("keydown", e => {
+      if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); window.sent++; }
+    });
+    const list = document.getElementById("long");
+    for (let i = 1; i <= 60; i++) list.insertAdjacentHTML("beforeend", `<li>Item ${i}</li>`);
+  </script>
+</body>
+</html>

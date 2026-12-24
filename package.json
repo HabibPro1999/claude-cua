@@ -1,0 +1,27 @@
+{
+  "name": "claude-cua",
+  "version": "0.2.0",
+  "description": "One code-mode MCP server for Claude Code that drives Omarchy (Hyprland) and macOS apps and your real Chrome through a persistent JavaScript REPL.",
+  "type": "module",
+  "license": "MIT",
+  "bin": {
+    "claude-cua": "bin/claude-cua.mjs"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "node --test test/unit/*.test.mjs",
+    "e2e": "node test/e2e.mjs",
+    "e2e:omarchy": "node test/omarchy.mjs",
+    "e2e:shutdown": "node test/shutdown.mjs",
+    "e2e:takeover": "node test/takeover.mjs",
+    "evals": "node evals/run.mjs",
+    "doctor": "node bin/claude-cua.mjs doctor",
+    "install-skill": "node bin/claude-cua.mjs install-skill"
+  },
+  "dependencies": {
+    "acorn": "^8.19.0",
+    "open-computer-use": "1.0.0"
+  }
+}

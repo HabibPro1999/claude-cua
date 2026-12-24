@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>CUA Data Page</title>
+  <style>
+    body { font: 16px system-ui, sans-serif; margin: 24px; }
+    table { border-collapse: collapse; }
+    td, th { border: 1px solid #999; padding: 2px 8px; }
+    .card { cursor: pointer; border: 1px solid #888; padding: 8px; width: 240px; }
+    #feed li { height: 40px; }
+    .sr { display: none; }
+  </style>
+</head>
+<body>
+  <nav aria-label="Main"><a href="/form.html">Form</a> <a href="#report">Report</a></nav>
+  <main>
+    <article id="guide">
+      <h1>Deploy guide</h1>
+      <p>Run <code>npm run deploy</code> to ship. Read the <a href="/second.html">second page</a> for <strong>details</strong>.</p>
+      <ul>
+        <li>Build the app</li>
+        <li>Push the image
+          <ol><li>Tag it</li><li>Upload it</li></ol>
+        </li>
+      </ul>
+      <pre>line one
+  line two</pre>
+      <p class="sr">Hidden paragraph</p>
+      <script>/* never text */</script>
+    </article>
+
+    <section aria-label="Billing">
+      <h2>Billing</h2>
+      <button type="button" id="pay">Pay invoice</button>
+      <button type="button">Download receipt</button>
+      <!-- Clickable without a role: only the pointer cursor says so. -->
+      <div class="card" id="card" onclick="document.getElementById('card-status').textContent = 'card opened'">Open usage card</div>
+      <p id="card-status">card closed</p>
+    </section>
+
+    <section aria-label="Services">
+      <h2>Services</h2>
+      <table id="services">
+        <caption>Services</caption>
+        <thead><tr><th>Name</th><th>Status</th><th>Region</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </section>
+
+    <section aria-label="Jobs">
+      <h2>Jobs</h2>
+      <!-- The result arrives from the network 900 ms later; nothing changes in the page before that. -->
+      <button type="button" onclick="loadReport()">Load report</button>
+      <p id="report">No report</p>
+      <!-- The result arrives from a timer 1.5 s later. -->
+      <button type="button" onclick="startJob()">Start job</button>
+      <p id="job">Job idle</p>
+    </section>
+
+    <ul id="feed"></ul>
+    <button type="button" id="bottom" onclick="this.textContent = 'Bottom clicked'">Bottom action</button>
+  </main>
+  <script>
+    const body = document.querySelector("#services tbody");
+    for (let i = 1; i <= 30; i++) body.insertAdjacentHTML("beforeend", `<tr><td>svc-${i}</td><td>${i % 7 === 0 ? "Failed" : "Live"}</td><td>eu-${i % 3}</td></tr>`);
+    const feed = document.getElementById("feed");
+    for (let i = 1; i <= 80; i++) feed.insertAdjacentHTML("beforeend", `<li>Feed entry ${i}</li>`);
+    async function loadReport() {
+      const data = await (await fetch("/slow?ms=900")).json();
+      document.getElementById("report").textContent = `Report ready: ${data.value}`;
+    }
+    function startJob() {
+      window.jobDone = false;
+      document.getElementById("job").textContent = "Job running";
+      setTimeout(() => { document.getElementById("job").textContent = "Job finished"; window.jobDone = { code: 0 }; }, 1500);
+    }
+  </script>
+</body>
+</html>

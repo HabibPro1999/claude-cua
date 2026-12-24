@@ -1,0 +1,22 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Frames</title>
+<h1>Frames</h1>
+<iframe id="same" title="Same origin" width="400" height="120"
+  srcdoc="<button onclick=&quot;this.textContent='Same clicked'&quot;>Same button</button><p>Inside the same-origin frame</p>"></iframe>
+<iframe id="cross" title="Other origin" width="400" height="120"></iframe>
+<p id="log">no message</p>
+<a id="popup" href="second.html" target="_blank">Open the second page in a new tab</a>
+<a id="dl" href="download">Download report</a>
+<div id="host"></div>
+<p id="shadow-log">shadow: nothing</p>
+<script>
+  // "localhost" and "127.0.0.1" are different origins, so this frame is cross-origin.
+  document.getElementById("cross").src = `http://localhost:${location.port}/inner.html`;
+  // A component with an open shadow root: CSS and label queries must reach into it.
+  const shadow = document.getElementById("host").attachShadow({ mode: "open" });
+  shadow.innerHTML = '<label>Shadow field <input class="shadow-input"></label><button class="shadow-button">Shadow button</button>';
+  shadow.querySelector("input").addEventListener("input", event => { document.getElementById("shadow-log").textContent = `shadow: ${event.target.value}`; });
+  shadow.querySelector("button").addEventListener("click", () => { document.getElementById("shadow-log").textContent = "shadow: clicked"; });
+  addEventListener("message", event => { document.getElementById("log").textContent = `message: ${event.data}`; });
+</script>

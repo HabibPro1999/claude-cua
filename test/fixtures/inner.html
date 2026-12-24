@@ -1,0 +1,10 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Inner</title>
+<style>
+  body { margin: 0; }
+  button { display: block; width: 400px; height: 60px; }
+  input { display: block; box-sizing: border-box; width: 400px; height: 60px; }
+</style>
+<button onclick="parent.postMessage('clicked', '*')">Cross button</button>
+<input aria-label="Cross field" oninput="parent.postMessage('typed ' + this.value, '*')">
