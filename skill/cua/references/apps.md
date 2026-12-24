@@ -6,38 +6,40 @@ web content, including installed web apps when their tabs appear in `cua.listTab
 ## Omarchy (Hyprland on Wayland)
 
 1. Run `await cua.listApps()` and bind the exact window class, for example
-   `var app = await cua.getApp("plain")`. This reads a running window without taking
-   focus. If needed, launch the app first with its CLI or an Omarchy launcher such
-   as `omarchy launch files`, then list apps again.
-2. Check the window title and focus in the state. For multiple windows use
-   `await app.windows()`. When the task needs input or a screenshot, bring the
-   intended window forward with `await app.focusWindow("unique title fragment")`
-   and read `await app.getAXState()` again. This may switch workspaces.
-3. Prefer AT-SPI element indices when available. For example, use
-   `await app.find("Save")` to find a button, then `await app.click(12)` with
-   its actual index. Use `app.setValue(index, value)` on editable fields.
-   `app.scroll(index, "down", 2)` and `app.performSecondaryAction(index, name)`
-   depend on the control's accessibility support.
+   `var app = await cua.getApp("plain")`. If needed, launch the app first with its CLI
+   or an Omarchy launcher such as `omarchy launch files`, then list apps again.
+2. **Work in the background.** Reading, `app.click(index)`, `app.setValue(index, value)`,
+   `app.scroll(index, "down", 2)`, `app.typeText`, `app.pressKey` and
+   `app.getScreenshot()` act on the bound window where it is, also on a workspace that is
+   not shown. The user keeps working in another window, so do not call
+   `app.focusWindow()` for these.
+3. In a big window use `await app.getAXState({ interactive: true })` (only the controls)
+   or `await app.find("Save")`, then act on the index.
 4. Use `await app.pressKey("ctrl+s")` or click a visible menu and observe again.
    Many Linux apps have an in-window menu. Avoid `app.menu()` and `app.menuItems()`
-   on Linux. Super shortcuts can trigger desktop actions.
-5. If the state has only window details, or an element ignores an action, use
-   `await app.getScreenshot()` and `await app.click([x, y])`. This captures the
-   visible window rectangle, including overlapping panels. Coordinates use the
-   returned PNG's pixels, relative to the window. Take a fresh shot after it
-   moves or resizes. Use coordinates for right clicks, double clicks and
-   `app.drag([x1, y1], [x2, y2])`. These move the user's pointer.
-6. If focus changes, check the window again before continuing. Keep system
-   prompts and login steps for the user.
+   on Linux. Super shortcuts can trigger desktop actions. In Chromium and Electron apps
+   `app.performSecondaryAction(index, "showContextMenu")` is a right click.
+5. Only the pointer and the clipboard need the focus: `app.click([x, y])`, right and double
+   clicks, `app.drag`, `app.paste`, and a control that has no accessibility action (the
+   error says so). Try the keyboard first (`Tab`, arrows, `space`, `Return`). Otherwise
+   `await app.focusWindow("unique title fragment")`, which takes the user's focus and may
+   switch workspaces, and read the state again. Coordinates are pixels of a fresh
+   `app.getScreenshot()`.
+6. The state is that of the app's most recently focused window; the others are listed under
+   it. A dialog that an action opens is such a window: `app.focusWindow(title)` binds it.
+   Keep system prompts and login steps for the user.
 
 ### Text and keys
 
-- Type into the focused field with `await app.typeText("text")`. To replace
-  text, use `await app.pressKey(["ctrl+a", "BackSpace"])` first. Both methods
-  accept a target as the first argument to click before typing.
-- In native apps newlines and Tab can send or move focus. Use
-  `await app.paste(text)` for multiline content when safe. Paste uses Ctrl+V,
-  or Ctrl+Shift+V for windows tagged as terminals. Pasting commands in a
+- `app.setValue(index, text)` replaces the content of a field and takes any character. It
+  is the first choice for a field that has an index.
+- `await app.typeText("text")` goes to the control the app itself has focused. To replace
+  text, use `await app.pressKey(["ctrl+a", "BackSpace"])` first. Both methods accept a
+  target as the first argument to click before typing. In the background, a character that
+  the user's keyboard layout has no key for is refused; use `app.setValue`.
+- In native apps newlines and Tab can send or move focus. For multiline content use
+  `app.setValue`, or `await app.paste(text)` when the window has the focus. Paste uses
+  Ctrl+V, or Ctrl+Shift+V for windows tagged as terminals. Pasting commands in a
   terminal can run them.
 - Paste temporarily uses the Wayland clipboard. Plain text and Markdown paste
   as text. HTML requires a target accepting HTML. Complex clipboard selections
@@ -61,5 +63,6 @@ Use Cmd shortcuts. System Events provides `app.windows()`, `app.focusWindow(titl
 `app.menuItems("File")` and `app.menu("File", "Save")`. Use menus for punctuation
 chords. For background Chromium input use `clickMethod: "sky_click"` or
 `keyMethod: "sky_key"`. A covered window can use
-`app.getAXState({ windowPlacement: "agent_display" })` and then `"restore"`.
+`app.getAXState({ windowPlacement: "agent_display" })` and then `"restore"`, when the
+user has set `OPEN_COMPUTER_USE_VIRTUAL_DISPLAY_ENABLED=true` for the MCP server.
 Run `cua.doctor()` to check Accessibility and Screen Recording permissions.

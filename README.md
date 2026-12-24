@@ -9,7 +9,7 @@ and many actions per call.
 var editor = await cua.getApp("plain");                                // running on Omarchy
 var tab = await cua.createBrowserTab("chrome", "https://example.com");  // a Chrome tab
 await tab.getByRole("link", { name: "More information" }).click();
-await editor.typeText(await tab.title());                              // editor must have focus
+await editor.typeText(await tab.title());                              // works while you use another window
 await tab.getAXState();                                                  // observe at the end
 ```
 
@@ -28,7 +28,8 @@ Use Node.js 22 or later and run `npm ci` in this checkout.
 - **Omarchy** requires a logged-in Hyprland session with Lua dispatchers,
   `hyprctl`, `grim`, `wtype`, and `wl-clipboard`. Install missing tools with
   `omarchy pkg add grim wtype wl-clipboard`. The bundled Linux runtime uses
-  Python, PyGObject, AT-SPI and the session D-Bus for accessible controls.
+  AT-SPI and the session D-Bus for accessible controls. Typing into a window without
+  focus uses `xkbcli`, which comes with Hyprland (`libxkbcommon`).
 - **macOS 14 or later** requires Accessibility and Screen Recording permission
   for Open Computer Use.
 - **Chrome tabs** require the Open Browser Use native host and extension.
@@ -59,7 +60,7 @@ and `mcp__cua__js_reset`. Start a new Claude Code session after installation.
 
 | Surface | Highlights |
 |---|---|
-| Omarchy apps | Hyprland window discovery and focus, AT-SPI actions, Wayland typing, clipboard, window screenshots and pointer input |
+| Omarchy apps | Work in a window while you use another one, also on a hidden workspace: accessibility tree, clicks, field values, typing and shortcuts on your keyboard layout, scrolling, screenshots. With the focus also pointer input and clipboard paste |
 | macOS apps | Accessibility tree with element indices, click/type/keys/scroll/drag/set value, secondary actions, screenshots, background-safe input (`sky_click`, `sky_key`), invisible agent display for covered windows, paste with pasteboard restore |
 | Chrome tabs | Accessibility tree with **stable** indices, Playwright-style locators (`getByRole`, `getByText`, `getByLabel`, …), typing, key chords (incl. macOS editing commands), paste (text/HTML), `setValue`, `selectText`, scroll, drag, screenshots with click-accurate coordinates, navigation, console logs, non-blocking dialogs, file upload, downloads, raw CDP |
 | Chrome profiles | Every profile with the extension turned on is connected at the same time, also when its windows are minimized or behind other windows; tabs are listed with their profile and calls go to the profile that owns the tab |
@@ -97,29 +98,48 @@ with locators, clicks, typing, `find`, and the read methods:
 - `getScreenshot({ path })` saves a screenshot; `cua.readClipboard()` and
   `cua.writeClipboard(text)` use the system clipboard.
 
-### Omarchy windows and focus
+### Omarchy windows, in the background
 
-Start the MCP host from the Omarchy session so it inherits the Wayland,
-Hyprland and D-Bus environment. Use `await cua.listApps()` to get the running
-window classes. Launch a missing app separately, for example with
-`omarchy launch files`.
+Use `await cua.listApps()` to get the running window classes. Launch a missing app
+separately, for example with `omarchy launch files`.
 
 ```js
 var app = await cua.getApp("folio");
-await app.windows();
+await app.setValue((await app.find("text Search"))[0].index, "invoice");
+await app.pressKey("Return");
+await app.getAXState();
 ```
 
-The state follows the most recently focused window. Input and screenshots
-require that same window to have focus. Use `await app.focusWindow(title)`
-with a unique title or substring, then observe again. This can switch
-workspaces. Use Ctrl shortcuts or click menus in the app.
+The agent works in the window where it is, and you keep the focus, the pointer and your
+workspace. This works for a covered window and for one on a workspace you are not looking
+at:
 
-If the window has no matching AT-SPI tree, use `await app.getScreenshot()`
-and `await app.click([x, y])`. Screenshots show the visible window region,
-including overlays. Pointer actions move the actual cursor. Plain paste and
-HTML paste temporarily replace the clipboard and restore a single prior format.
-Paste refuses complex selections it cannot restore. Clipboard history may
-retain the temporary content.
+- `app.click(index)`, `app.setValue`, `app.scroll` and `app.performSecondaryAction` act on
+  the element through AT-SPI.
+- `app.typeText` and `app.pressKey` send keys to that window alone, on the first layout of
+  your keyboard. A character that the layout has no key for is refused before anything is
+  typed; `app.setValue` takes any text.
+- `app.getScreenshot()` captures the window alone, without its open menus.
+- A hidden window normally stops drawing. claude-cua asks Hyprland to keep drawing the
+  windows it works in (`render_unfocused`), until they close.
+- When an action opens a dialog, the dialog goes to the workspace of its window and the
+  focus goes back to where you were. That takes about a tenth of a second.
+
+Two things need the focus, because they are yours: the pointer (`app.click([x, y])`, right
+and double clicks, `app.drag`, and controls without an accessibility action, such as a
+GTK 4 check box) and the clipboard (`app.paste`). Those calls are refused until the agent
+calls `app.focusWindow(title)`, which can switch workspaces. Paste restores a single prior
+clipboard format and refuses complex selections. Clipboard history may retain the content.
+
+The state follows the most recently focused window of the app and lists the titles of the
+others. It leaves out what the model does not need (frames, unnamed containers, actions
+that every element has) and stops at 32,000 characters.
+`app.getAXState({ interactive: true })` shows only the controls, and `app.find(text)`
+searches the whole window. If a window has no matching AT-SPI tree, use screenshots with
+keys, or with coordinates after focusing it.
+
+The MCP host does not have to be started from the desktop session: claude-cua finds the
+running Hyprland session of the user. It does not guess when several are running.
 
 ### Mac apps: menus and windows
 
@@ -166,6 +186,10 @@ Open Browser Use.
 (like Playwright) and reported in the next state header. Call
 `tab.handleNextDialog({ accept: true })` before an action to accept its dialog.
 
+These answers are for the agent only. They hold while it works in the tab, until 30 seconds
+after its last call and never longer than the session. After that the browser's own
+dialogs are back, so a "Delete" button you click yourself in that tab asks you again.
+
 ### Reading, narrowing, and waiting
 
 - `tab.getText()`, `tab.getMarkdown()` and `tab.getTable()` read a page or one element
@@ -177,7 +201,9 @@ Open Browser Use.
   `locator.getAXState()` one subtree. A full state stops at 32,000 characters and says
   how to narrow it. `tab.getScreenshot({ target })` captures one element.
 - After an action, an observation waits for navigation, for the requests the page
-  started (data, scripts, styles of the main frame), and for a quiet DOM.
+  started (data, scripts, styles of the main frame), and for a quiet DOM. An action that
+  follows another one waits only as long as the page is loading something: locators look
+  for their element until it is there.
 - `tab.waitForText`, `tab.waitForFunction`, `tab.waitForNetworkIdle`, `locator.waitFor`
   and `cua.waitFor(fn)` replace sleeping. They end at once when the call is stopped.
 - The accessibility tree is read once and reused until the page changes or an action
@@ -279,11 +305,17 @@ tokens. `evals/routing-check.md` is a plan-only check of the skill's guidance.
 npm test            # unit tests
 npm run e2e         # end-to-end through MCP: a local site in Chrome, plus Calculator on macOS
                     # (-- --only name,name  --no-apps  --show to print each step's output)
+npm run e2e:background  # works in a Zenity dialog on a hidden workspace; you keep the focus
 npm run e2e:omarchy   # takes focus in a temporary Zenity dialog, no Chrome needed
 npm run e2e:takeover  # tab ownership between sessions, against the real extension
 npm run e2e:shutdown  # session-end cleanup (needs the obu CLI)
 npm run evals         # real model on the test pages (spends tokens; -- --only id --show)
 ```
+
+GitHub Actions runs the unit tests on Linux and macOS. The other tests need a desktop.
+To run `e2e:omarchy` without losing the focus, start a second `Hyprland` in a window, give it
+a monitor with `hyprctl output create headless`, and pass its `HYPRLAND_INSTANCE_SIGNATURE`
+and `WAYLAND_DISPLAY`.
 
 The end-to-end test runs with Chrome in the background, which is the normal
 condition for an agent.

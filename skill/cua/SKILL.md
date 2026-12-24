@@ -97,8 +97,8 @@ image matters, not to read text.
   read it into a variable (`locator.inputValue()`) and use it without printing it.
 - **The screen belongs to the user.** Agent tabs work in the background. `tab.activate()`
   and bringing an app to the front take their focus, so do it only when a step needs it.
-  On Omarchy, input and screenshots require the observed window to be focused.
-  Check `app.windows()`, use `app.focusWindow(title)` if needed and observe again.
+  On Omarchy, apps work in the background: `app.focusWindow(title)` is needed only for the
+  pointer and the clipboard (`references/apps.md`).
 - **Check before sending.** In multiline browser editors `tab.typeText` inserts a
   line break for `\n`. In native apps or single-line fields this can submit. Avoid
   Return or newlines until the user has authorized sending.

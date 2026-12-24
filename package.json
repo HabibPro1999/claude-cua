@@ -1,6 +1,6 @@
 {
   "name": "claude-cua",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "One code-mode MCP server for Claude Code that drives Omarchy (Hyprland) and macOS apps and your real Chrome through a persistent JavaScript REPL.",
   "type": "module",
   "license": "MIT",

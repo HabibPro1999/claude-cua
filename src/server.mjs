@@ -9,7 +9,7 @@ import { JS_DESCRIPTION, RESET_DESCRIPTION, SERVER_INSTRUCTIONS } from "./docs.m
 import { asError } from "./repl/session.mjs";
 import { WorkerJavaScriptSession } from "./repl/worker-session.mjs";
 
-export const VERSION = "0.2.0";
+export const VERSION = "0.3.0";
 const DEFAULT_TIMEOUT_MS = 60_000;
 const MAX_TIMEOUT_MS = 600_000;
 

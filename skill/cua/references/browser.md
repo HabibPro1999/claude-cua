@@ -207,6 +207,8 @@ and the few frames the tree does not reach (section 6).
 
 `alert`, `confirm` and `prompt` are dismissed by default and listed in the next state.
 To accept one: `await tab.handleNextDialog({ accept: true }); await tab.getByRole("button", { name: "Delete" }).click();`
+The answers stop 30 s after your last call in the tab; a dialog that opens later is a real
+one, and the next state header says so: `tab.acceptDialog()` or `tab.dismissDialog()`.
 Dialogs that are part of the page (a `dialog` role in the tree) are normal elements.
 
 ## 14. A local dev server

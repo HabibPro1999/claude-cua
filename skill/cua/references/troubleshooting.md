@@ -48,9 +48,11 @@ claude-cua usually say what to do next, so read the whole message first.
 | `setValue` on a dropdown did not show the dependent fields | A custom dropdown over a hidden `<select>` | Click the visible control, then the option |
 | A coordinate click missed | Coordinates from an old screenshot, or the page scrolled | Take a new screenshot (of the element, with `{ target }`) and click in it |
 | A dialog (`confirm`) cancelled your action | Dialogs are dismissed by default | `tab.handleNextDialog({ accept: true })` before the action |
-| No matching AT-SPI tree | App exposes no accessible controls or a different window | Check the title, then use a screenshot and coordinates. See `references/apps.md` |
-| Target window is not focused | A different window has focus | Check `app.windows()`, use `app.focusWindow(title)` if appropriate and observe again |
-| Desktop commands fail | MCP host lacks the session environment or a tool | Run `cua.doctor()`. Start the host from the Omarchy session with `WAYLAND_DISPLAY`, `XDG_RUNTIME_DIR` and `HYPRLAND_INSTANCE_SIGNATURE` |
+| No matching AT-SPI tree | App exposes no accessible controls or a different window | Check the title, then use screenshots with keys; coordinates need the focus. See `references/apps.md` |
+| "Target window is not focused" | The call uses the pointer or the clipboard, which belong to the user | Use an index, `app.setValue` or keys instead. If nothing else works, `app.focusWindow(title)` and observe again |
+| "The keyboard layout has no key for …" | A window without focus gets physical keys only | `app.setValue(index, text)` |
+| "Nothing was pasted" | The focused element of the page takes no text | Pass the field as the target, or click into the editor first |
+| Desktop commands fail | No Hyprland session was found, several are running, or a tool is missing | Run `cua.doctor()`. With several sessions, set `HYPRLAND_INSTANCE_SIGNATURE` for the MCP host |
 | A menu command fails | Linux app menus vary by toolkit | Use `app.find()`, click the menu or use its keyboard shortcut |
 | Clipboard has multiple formats | Paste cannot restore every type | Use `app.typeText()` for single-line text |
 | macOS input or permissions fail | macOS has separate background input and permission settings | See the macOS section of `references/apps.md` |
