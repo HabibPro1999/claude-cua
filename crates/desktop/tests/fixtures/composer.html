@@ -1,0 +1,15 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Composer</title>
+<label>Message <textarea id="message" rows="4">old text</textarea></label>
+<p id="sent">nothing sent</p>
+<button id="press">Press</button>
+<div style="height: 200px; overflow: auto" tabindex="0" aria-label="Log" role="region"><p>First line</p><div style="height: 3000px"></div><p>Last line</p></div>
+<script>
+  const message = document.querySelector("#message");
+  const sent = document.querySelector("#sent");
+  // A chat composer sends on Return.
+  message.addEventListener("keydown", event => { if (event.key === "Enter" && !event.shiftKey) sent.textContent = "message sent"; });
+  message.addEventListener("input", () => { sent.textContent = `lines: ${message.value.split("\n").join(" / ")}`; });
+  document.querySelector("#press").addEventListener("click", event => { event.target.textContent = "Pressed"; });
+</script>
