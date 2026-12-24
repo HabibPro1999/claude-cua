@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="390" viewBox="0 0 1200 390" role="img" aria-labelledby="title desc">
+  <title id="title">How claude-cua works</title>
+  <desc id="desc">Claude Code uses one persistent JavaScript REPL to drive Hyprland apps, macOS apps and your Chrome. After the initial state, only the changed lines return.</desc>
+  <g fill="none" stroke="#408572" stroke-width="4" stroke-linejoin="round" stroke-linecap="round">
+    <path d="M238 168H303m313 0h90M661 168V75Q661 53 683 53H706M661 168v93q0 22 22 22h23"/>
+    <path d="m291 159 12 9-12 9m403-133 12 9-12 9m0 97 12 9-12 9m0 97 12 9-12 9"/>
+    <g stroke="#BC481D">
+      <path d="M467 222V340Q467 364 443 364H146Q122 364 122 340V241" stroke-dasharray="2 11"/>
+      <path d="m111 249 11-14 11 14"/>
+    </g>
+  </g>
+  <g fill="#FFF5E1" stroke="#408572" stroke-width="2.5">
+    <rect x="8" y="116" width="230" height="104" rx="18"/>
+    <rect x="318" y="116" width="298" height="104" rx="18" fill="#103C3A"/>
+    <rect x="722" y="5" width="470" height="96" rx="18"/>
+    <rect x="722" y="120" width="470" height="96" rx="18"/>
+    <rect x="722" y="235" width="470" height="96" rx="18"/>
+  </g>
+  <g font-family="system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" text-anchor="middle">
+    <g font-size="29" font-weight="700" fill="#103C3A">
+      <text x="123" y="178">Claude Code</text>
+      <text x="467" y="176" font-size="22" fill="#FFD36A">js tool · persistent REPL</text>
+      <text x="957" y="45">Hyprland apps</text>
+      <text x="957" y="160">macOS apps</text>
+      <text x="957" y="275">Your Chrome</text>
+    </g>
+    <g font-size="23" fill="#285C54">
+      <text x="957" y="78">AT-SPI + hyprctl</text>
+      <text x="957" y="193">Accessibility</text>
+      <text x="957" y="308" font-size="22">CDP via Open Browser Use extension</text>
+      <text x="295" y="344" font-weight="600" fill="#BC481D">only the changed lines</text>
+    </g>
+  </g>
+</svg>
