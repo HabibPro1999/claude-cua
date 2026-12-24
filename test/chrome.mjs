@@ -36,3 +36,16 @@ export async function closeTestTabs(base) {
     }
   } finally { backend.close(); }
 }
+
+/** Run an expression in an open tab from outside its session, and give the tab back. */
+export async function evaluateOutside(url, expression) {
+  const backend = browser();
+  try {
+    const tab = (await backend.request("getUserTabs")).find(entry => entry.url === url);
+    if (!tab) throw new Error(`no open tab has the URL ${url}`);
+    await backend.request("claimUserTab", { tabId: tab.id });
+    const { result } = await backend.request("executeCdp", { tabId: tab.id, method: "Runtime.evaluate", commandParams: { expression, returnByValue: true } });
+    await backend.finalize();
+    return result?.value;
+  } finally { backend.close(); }
+}

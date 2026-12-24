@@ -10,6 +10,7 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { evaluateOutside } from "./chrome.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const FIXTURES = path.join(ROOT, "test/fixtures");
@@ -170,6 +171,17 @@ nodeRepl.write("second=" + await tab.getByRole("status").innerText());`,
     expect: [/first=Kept/, /Dialog: confirm "Delete everything\?" → dismissed/, /second=Deleted/],
   },
   {
+    // The answers hold only while the agent works in the page: after that the browser asks for itself.
+    name: "dialog-after-the-hold",
+    code: `await tab.evaluate(() => { __claudeCuaDialogs.until = 0; });
+await tab.getByRole("button", { name: "Delete all" }).click();
+nodeRepl.write("native=" + JSON.stringify(await cua.waitFor(() => tab.dialog, { timeoutMs: 5000 })));
+await tab.acceptDialog();
+nodeRepl.write("answered=" + await tab.getByRole("status").innerText());
+await tab.evaluate(() => { __claudeCuaDialogs.hold(Date.now() + 30000); });`,
+    expect: [/native=\{"type":"confirm","message":"Delete everything\?"/, /answered=Deleted/],
+  },
+  {
     name: "screenshot-coordinates",
     code: `await tab.getByLabel("Email").fill("coords@x.y");
 var shot = await tab.getScreenshot();
@@ -314,7 +326,7 @@ nodeRepl.write("label=" + await tab.waitForText("message: typed by label"));
 await tab.typeText(tab.getByRole("textbox", { name: "Cross field" }), " and keys");
 nodeRepl.write("keys=" + await tab.waitForText("message: typed by label and keys"));
 nodeRepl.write("counts=" + [await tab.getByText("Inside the same-origin frame").count(), await tab.getByText("Cross button").count(), await tab.locator("input[aria-label]").count(), await tab.locator("#same").locator("button").count()].join(","));
-nodeRepl.write("scoped=" + await tab.locator("#cross").getByRole("textbox").inputValue());
+nodeRepl.write("scoped=" + await tab.locator("#cross").getByRole("textbox", { name: "Cross field" }).inputValue());
 nodeRepl.write("---text\\n" + await tab.getText({ emit: false }));
 nodeRepl.write("---frame\\n" + await tab.getText(tab.locator("#cross"), { emit: false }));
 nodeRepl.write("---controls\\n" + await tab.getAXState({ interactive: true, viewport: true, emit: false }));
@@ -331,6 +343,24 @@ await tab.waitForText("Cross button");`,
       /---controls[^]*button "Same clicked"[^]*button "Cross button"[^]*textbox "Cross field"/, /box=400,60,true,true/, /shot=6\.67/,
     ],
     reject: [/frame content not shown/, /RootWebArea "Inner"/],
+  },
+  {
+    // Paste and newlines follow the focus into frames; nothing is pasted in silence.
+    name: "paste-and-newlines-in-frames",
+    code: `await tab.getByLabel("Cross field").fill("");
+await tab.paste(tab.getByRole("textbox", { name: "Cross field" }), "pasted");
+nodeRepl.write("cross=" + await tab.waitForText("message: typed pasted"));
+await tab.paste(null, " twice");
+nodeRepl.write("focused=" + await tab.waitForText("message: typed pasted twice"));
+await tab.paste(tab.locator("#same-field"), "same");
+nodeRepl.write("same=" + await tab.locator("#same-field").inputValue());
+const composer = tab.getByRole("textbox", { name: "Cross message" });
+await tab.typeText(composer, "one\\ntwo");
+nodeRepl.write("composer=" + JSON.stringify(await composer.inputValue()) + " " + await tab.locator("#log").innerText());
+await tab.evaluate(() => { document.activeElement?.blur(); });
+try { await tab.paste(null, "lost"); } catch (e) { nodeRepl.write("nowhere=" + e.message); }
+await tab.getByLabel("Cross field").fill("by label and keys");`,
+    expect: [/cross=message: typed pasted/, /focused=message: typed pasted twice/, /same=same/, /composer="one\\ntwo" message: typed pasted twice/, /nowhere=Nothing was pasted/],
   },
   {
     // A new session that binds a tab which already holds a frame of another site
@@ -450,6 +480,26 @@ var left = (await cua.listTabs({ emit: false })).filter(t => t.url.startsWith("$
 nodeRepl.write("left=" + left.length);`,
     expect: [/left=0/],
   },
+  {
+    name: "dialogs-end-with-the-session",
+    code: `var kept = await cua.createBrowserTab("chrome", "${BASE}/form.html?kept", { emit: false });
+await kept.getByRole("button", { name: "Delete all" }).click();
+nodeRepl.write("answered=" + (await kept.dialogs()).length);
+await kept.markDeliverable();
+await cua.finalizeTabs();`,
+    expect: [/answered=1/],
+    check: async () => {
+      const seen = await evaluateOutside(`${BASE}/form.html?kept`, "[String(confirm), __claudeCuaDialogs.log.length].join(' ')");
+      return /native code/.test(seen) && / 0$/.test(seen) ? null : `the page still answers dialogs for the agent: ${seen}`;
+    },
+  },
+  {
+    name: "close-kept-tab",
+    code: `var kept = await cua.getTab({ url: "${BASE}/form.html?kept" }, { emit: false });
+nodeRepl.write("old-dialogs=" + (await kept.getAXState({ emit: false })).includes("Dialog:"));
+await kept.close();`,
+    expect: [/old-dialogs=false/],
+  },
 ];
 
 let failed = 0;
@@ -471,6 +521,8 @@ for (const step of steps) {
   else if (result.isError) problems.push(`error: ${result.error ?? result.text.split("\n").filter(l => l.startsWith("Error")).join(" ")}`);
   for (const pattern of step.expect ?? []) if (!pattern.test(result.text)) problems.push(`missing ${pattern}`);
   for (const pattern of step.reject ?? []) if (pattern.test(result.text)) problems.push(`unexpected ${pattern}`);
+  const checked = problems.length ? null : await step.check?.(result.text);
+  if (checked) problems.push(checked);
   if (step.images && result.images.length < step.images) problems.push(`expected ${step.images} image(s), got ${result.images.length}`);
   const ms = Date.now() - t0;
   if (problems.length) {

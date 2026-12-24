@@ -26,6 +26,10 @@ const TRACKED_REQUESTS = new Set(["Document", "XHR", "Fetch", "Script", "Stylesh
 const REQUEST_SETTLE_MS = 5_000;
 const STOPPED = /^This js call was stopped/;
 const MAX_LOGGED_REQUESTS = 400;
+// The page's alert, confirm and prompt are answered for the agent this long after it last
+// touched the tab; then the browser's own dialogs are back, also when the server was killed.
+const DIALOG_HOLD_MS = 30_000;
+const DIALOG_RENEW_MS = 10_000;
 // What tab.requests() lists unless a type is asked for: the page's data and documents.
 const DATA_REQUESTS = new Set(["xhr", "fetch", "document"]);
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -134,7 +138,9 @@ export function createTab({ id, bridge, io, onClose, profile, onObserve, openPop
   const registry = new ElementRegistry();
   const state = {
     closed: false, url: "", mainFrameId: null, navigating: false, dialog: null, logs: [],
-    lastTree: null, dirty: false, lastActionAt: 0, actionSeq: 0, busySince: null, shotRatio: 1, shotOrigin: [0, 0], dpr: null, ready: null, dialogsSeen: 0,
+    lastTree: null, dirty: false, lastActionAt: 0, actionSeq: 0, busySince: null, shotRatio: 1, shotOrigin: [0, 0], dpr: null, ready: null,
+    // Dialogs from before this binding belong to an earlier one.
+    dialogsSeen: Date.now(), dialogsHeldAt: 0, dialogScript: null,
     requests: new Map(), lastNetworkAt: 0, axCache: null,
     // The last requests of the page, by request id, oldest first.
     net: new Map(),
@@ -279,6 +285,8 @@ export function createTab({ id, bridge, io, onClose, profile, onObserve, openPop
   async function ready() {
     assertOpen();
     state.ready ??= (async () => {
+      state.dialogsHeldAt = 0;
+      state.dialogScript = null;
       // The first command attaches the debugger; the rest do not depend on each other.
       await cdpRaw("Page.enable");
       const [{ frameTree }] = await Promise.all([
@@ -296,8 +304,7 @@ export function createTab({ id, bridge, io, onClose, profile, onObserve, openPop
         // frame only when it attaches: turn it off and on to be told about each frame again.
         cdpRaw("Target.setAutoAttach", { autoAttach: false, waitForDebuggerOnStart: false, flatten: true }).catch(() => {})
           .then(() => { state.sessions.clear(); return cdpRaw("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: false, flatten: true }); }).catch(() => {}),
-        cdpRaw("Page.addScriptToEvaluateOnNewDocument", { source: scripts.DIALOG_SHIM }).catch(() => {}),
-        cdpRaw("Runtime.evaluate", { expression: scripts.DIALOG_SHIM }, 5_000).catch(() => {}),
+        holdDialogs(),
       ]);
       state.mainFrameId = frameTree.frame.id;
       state.url = frameTree.frame.url;
@@ -308,6 +315,25 @@ export function createTab({ id, bridge, io, onClose, profile, onObserve, openPop
       state.ready = null;
       throw error;
     }
+    await holdDialogs();
+  }
+
+  // Answer the page's dialogs for the agent for a while longer (see dialogShim), in this
+  // document and in the ones it loads next. Waits only when the last time ran out.
+  async function holdDialogs() {
+    const age = Date.now() - state.dialogsHeldAt;
+    if (state.dialog || age < DIALOG_RENEW_MS) return;
+    state.dialogsHeldAt = Date.now();
+    const source = scripts.dialogShim(Date.now() + DIALOG_HOLD_MS);
+    const renewed = Promise.all([
+      cdpRaw("Page.addScriptToEvaluateOnNewDocument", { source }).catch(() => null),
+      cdpRaw("Runtime.evaluate", { expression: source }, 5_000).catch(() => {}),
+    ]).then(([added]) => {
+      const old = state.dialogScript;
+      state.dialogScript = added?.identifier ?? null;
+      if (old) return cdpRaw("Page.removeScriptToEvaluateOnNewDocument", { identifier: old }).catch(() => {});
+    });
+    if (age > DIALOG_HOLD_MS - DIALOG_RENEW_MS) await renewed;
   }
 
   function guardDialog() {
@@ -368,6 +394,7 @@ export function createTab({ id, bridge, io, onClose, profile, onObserve, openPop
     const deadline = Date.now() + timeoutMs;
     let lastError = null;
     for (let delay = intervalMs; ; delay = Math.min(delay * 1.5, Math.max(intervalMs, 500))) {
+      if (!state.closed) void holdDialogs();
       try {
         const value = await check();
         if (value) return value;
@@ -627,6 +654,15 @@ export function createTab({ id, bridge, io, onClose, profile, onObserve, openPop
     if (!state.dialog) await untilDialog(cdp("Input.dispatchKeyEvent", up));
   }
 
+  // Where the focus is: the page's own session, or that of the frame of another site.
+  async function focusedSession() {
+    if (!state.sessions.size) return undefined;
+    const { result } = await cdp("Runtime.evaluate", { expression: scripts.FOCUSED_ELEMENT, objectGroup: GROUP });
+    if (!result?.objectId) return undefined;
+    const { node } = await cdp("DOM.describeNode", { objectId: result.objectId });
+    return sessionHeldBy(node.backendNodeId);
+  }
+
   async function focusTarget(target) {
     if (target === null || target === undefined) return;
     if (Array.isArray(target)) return clickTarget(target);
@@ -646,7 +682,7 @@ export function createTab({ id, bridge, io, onClose, profile, onObserve, openPop
     if (newline === "enter") return "Return";
     if (newline === "shift+enter") return "shift+Return";
     if (newline !== undefined) throw new Error(`newline must be "enter" or "shift+enter"; got ${JSON.stringify(newline)}`);
-    const multiline = await evaluateValue(scripts.FOCUS_IS_MULTILINE, { awaitPromise: false }).catch(() => false);
+    const multiline = await evaluateIn(await focusedSession().catch(() => undefined), scripts.FOCUS_IS_MULTILINE).catch(() => false);
     return multiline ? "shift+Return" : "Return";
   }
 
@@ -1229,12 +1265,15 @@ export function createTab({ id, bridge, io, onClose, profile, onObserve, openPop
     },
     async paste(target, text, options = {}) {
       await ready();
-      await focusTarget(target);
+      guardDialog();
       const format = options.format ?? "text";
       if (!["text", "md", "html"].includes(format)) throw new Error("paste format must be \"text\", \"md\", or \"html\"");
+      await focusTarget(target);
       const html = format === "html" ? String(text) : null;
-      await evaluateValue(`(${scripts.PASTE})(${JSON.stringify(html ? stripTags(html) : String(text))}, ${JSON.stringify(html)})`, { awaitPromise: false });
+      // The paste event must be sent in the frame that has the focus.
+      const outcome = await evaluateIn(await focusedSession(), `(${scripts.PASTE})(${JSON.stringify(html ? stripTags(html) : String(text))}, ${JSON.stringify(html)})`);
       acted();
+      if (outcome === "ignored") throw new Error("Nothing was pasted: the focused element takes no text. Pass the field as the target (an index or a locator), or click into the editor first.");
     },
     async setValue(target, value) {
       await ready();

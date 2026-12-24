@@ -13,6 +13,7 @@ import { mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync }
 import { createConnection } from "node:net";
 import { endianness, homedir } from "node:os";
 import path from "node:path";
+import { RELEASE_DIALOGS } from "../browser/page-scripts.mjs";
 import { installedProfiles, matchProfiles, profileLabel, resolveProfile, DISABLE_EXTERNAL_EXTENSION } from "./profiles.mjs";
 
 const HEADER_BYTES = 4;
@@ -625,6 +626,8 @@ export class BrowserBackend {
     const keep = new Map(this.#keep);
     for (const entry of explicitKeep ?? []) keep.set(entry.tabId, entry.status ?? "deliverable");
     const results = await Promise.all(used.map(async host => {
+      // The agent's answers to a page's dialogs end with the session (see dialogShim).
+      await Promise.all([...host.attached].map(tabId => host.connection.request("executeCdp", { target: { tabId }, method: "Runtime.evaluate", commandParams: { expression: RELEASE_DIALOGS } }, 1_500).catch(() => {})));
       // One unknown tab id fails the whole call, so keep only tabs still in this profile's session.
       const open = new Set(((await host.connection.request("getTabs", {}, 10_000).catch(() => [])) ?? []).map(tab => tab.id));
       const entries = [...keep].filter(([tabId]) => open.has(tabId)).map(([tabId, status]) => ({ tabId, status }));

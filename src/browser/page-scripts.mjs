@@ -76,28 +76,55 @@ export const SELECT_TEXT = `function (text, prefix, suffix, selectionType) {
   return selection.toString();
 }`;
 
+// The element that has the focus, through open shadow roots and the frames this page may
+// read. When the focus is in a frame of another site, this is the frame's element.
+const FOCUSED = `
+  const focused = () => {
+    let el = document.activeElement;
+    for (;;) {
+      let inner = el?.shadowRoot?.activeElement ?? null;
+      if (!inner && (el?.tagName === "IFRAME" || el?.tagName === "FRAME")) { try { inner = el.contentDocument?.activeElement ?? null; } catch { /* another site */ } }
+      if (!inner) return el ?? document.body;
+      el = inner;
+    }
+  };`;
+
+export const FOCUSED_ELEMENT = `(() => { ${FOCUSED} return focused(); })()`;
+
+// Paste into the focused element. "handled": the page took the event; "inserted": the
+// browser inserted the content; "ignored": nothing there takes text.
 export const PASTE = `function (text, html) {
-  const target = document.activeElement ?? document.body;
-  const data = new DataTransfer();
+  ${FOCUSED}
+  const target = focused();
+  const doc = target.ownerDocument;
+  const view = doc.defaultView;
+  const data = new view.DataTransfer();
   data.setData("text/plain", text);
   if (html) data.setData("text/html", html);
-  const event = new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true });
-  const unhandled = target.dispatchEvent(event);
-  if (unhandled) {
-    if (html && target.isContentEditable) document.execCommand("insertHTML", false, html);
-    else document.execCommand("insertText", false, text);
-  }
-  return true;
+  const event = new view.ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true, composed: true });
+  if (!target.dispatchEvent(event)) return "handled";
+  const inserted = html && target.isContentEditable ? doc.execCommand("insertHTML", false, html) : doc.execCommand("insertText", false, text);
+  return inserted || text === "" ? "inserted" : "ignored";
 }`;
 
 // Non-blocking alert/confirm/prompt. Chrome does not show a dialog for a background tab,
 // so a real one would freeze the page until the user opens the tab. Each dialog is logged
 // and answered by the next queued decision, or dismissed by default (like Playwright).
-export const DIALOG_SHIM = `(() => {
-  if (window.__claudeCuaDialogs) return;
-  const state = { log: [], next: [] };
-  Object.defineProperty(window, "__claudeCuaDialogs", { value: state });
-  const decide = (type, message, defaultValue) => {
+//
+// The answers are the agent's, so they hold only until `until` (ms since the epoch). The
+// tab moves that on while the agent works in the page. After it, and after release(), the
+// browser's own dialogs are back: the user must never click Delete in a tab the agent
+// used and have a silent "no" for an answer.
+export const dialogShim = until => `(() => {
+  const known = window.__claudeCuaDialogs;
+  if (known) { known.hold(${until}); return; }
+  const native = { alert: window.alert, confirm: window.confirm, prompt: window.prompt };
+  const state = { log: [], next: [], until: 0 };
+  // A frame that this page may read follows the page's own time limit.
+  const limit = () => { try { return Math.max(state.until, window.top.__claudeCuaDialogs?.until ?? 0); } catch { return state.until; } };
+  const decide = (type, args) => {
+    if (Date.now() > limit()) return native[type].apply(window, args);
+    const [message, defaultValue] = args;
     const rule = state.next.shift() ?? { accept: false };
     const accept = type === "alert" || Boolean(rule.accept);
     const result = type === "prompt" ? (accept ? String(rule.promptText ?? defaultValue ?? "") : null) : type === "confirm" ? accept : undefined;
@@ -105,10 +132,27 @@ export const DIALOG_SHIM = `(() => {
     if (state.log.length > 50) state.log.shift();
     return result;
   };
-  window.alert = function alert(message) { decide("alert", message); };
-  window.confirm = function confirm(message) { return decide("confirm", message); };
-  window.prompt = function prompt(message, defaultValue) { return decide("prompt", message, defaultValue); };
+  const ours = {
+    alert: function alert(...args) { decide("alert", args); },
+    confirm: function confirm(...args) { return decide("confirm", args); },
+    prompt: function prompt(...args) { return decide("prompt", args); },
+  };
+  state.hold = time => {
+    state.until = time;
+    for (const type of Object.keys(ours)) if (window[type] === native[type]) window[type] = ours[type];
+  };
+  state.release = () => {
+    state.until = 0;
+    state.log.length = 0;
+    state.next.length = 0;
+    for (const type of Object.keys(ours)) if (window[type] === ours[type]) window[type] = native[type];
+    for (let i = 0; i < window.frames.length; i++) { try { window.frames[i].__claudeCuaDialogs?.release(); } catch { /* another origin: its time limit ends it */ } }
+  };
+  Object.defineProperty(window, "__claudeCuaDialogs", { value: state });
+  state.hold(${until});
 })()`;
+
+export const RELEASE_DIALOGS = "window.__claudeCuaDialogs?.release()";
 
 // Change counters of this document. `n` counts DOM mutations: the caller polls it to
 // detect a quiet DOM (page timers are throttled in background tabs, so no page timer is
@@ -294,11 +338,7 @@ export const FIND_LABEL = `function (needle, mode, flags) {
 }`;
 
 // True when the focused element takes several lines (textarea, contenteditable).
-export const FOCUS_IS_MULTILINE = `(() => {
-  let el = document.activeElement;
-  while (el?.shadowRoot?.activeElement) el = el.shadowRoot.activeElement;
-  return Boolean(el && (el.tagName === "TEXTAREA" || el.isContentEditable));
-})()`;
+export const FOCUS_IS_MULTILINE = `(() => { ${FOCUSED} const el = focused(); return el.tagName === "TEXTAREA" || Boolean(el.isContentEditable); })()`;
 
 // Choose an <option>. Options of a closed select have no box, so they cannot be
 // clicked; choosing one is what a click on it means. this = the element.

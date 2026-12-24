@@ -8,3 +8,5 @@
 </style>
 <button onclick="parent.postMessage('clicked', '*')">Cross button</button>
 <input aria-label="Cross field" oninput="parent.postMessage('typed ' + this.value, '*')">
+<!-- A chat composer in the frame: Enter sends, shift+Enter is a new line. -->
+<textarea aria-label="Cross message" onkeydown="if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); parent.postMessage('sent ' + this.value, '*'); }"></textarea>
