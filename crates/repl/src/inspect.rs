@@ -66,7 +66,7 @@ impl<'js> Inspector<'js> {
         }
         match class.as_str() {
             "Date" => return method(object, "toISOString").unwrap_or_else(|| "Invalid Date".to_owned()),
-            "RegExp" => return method(object, "toString").unwrap_or_default(),
+            "RegExp" | "URL" | "URLSearchParams" => return method(object, "toString").unwrap_or_default(),
             "Promise" => return "Promise {}".to_owned(),
             _ => {}
         }

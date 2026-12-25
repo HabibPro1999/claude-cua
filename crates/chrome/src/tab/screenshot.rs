@@ -5,15 +5,10 @@ use super::{
     observe::{Metrics, Size, Viewport},
     state::{Picture, Purpose},
 };
-use crate::{
-    error::{ChromeError, Result},
-    page,
-};
+use crate::error::{ChromeError, Result};
 use base64::{Engine as _, prelude::BASE64_STANDARD};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::time::Duration;
-use tokio::time::sleep;
 
 /// The longest edge, in pixels.
 const MAX_EDGE: f64 = 1440.0;
@@ -21,8 +16,6 @@ const MAX_EDGE: f64 = 1440.0;
 const MAX_HEIGHT: f64 = 12_000.0;
 const PADDING: f64 = 8.0;
 const QUALITY: u8 = 75;
-/// A picture that takes longer than this waits for a page that does not draw anything.
-const SLOW: Duration = Duration::from_millis(300);
 
 /// How a picture is stored.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
@@ -84,15 +77,17 @@ fn size_of(image: &[u8]) -> Option<Size> {
 }
 
 impl Tab {
-    /// Chrome takes a picture when the next frame of the page is on the screen, and a tab in
-    /// the background may never have a next one. Asking for a second picture would help too,
-    /// but then the page stays as the first one has set it up.
-    async fn keep_drawing<T>(&self) -> T {
-        loop {
-            sleep(SLOW).await;
-            // The page can be busy, and then it draws anyway.
-            let _ = self.evaluate::<Value>(&page::REPAINT.call(&[(); 0])).await;
-        }
+    /// Chrome takes a picture when the next frame of the page is on the screen, and a tab in the
+    /// background that is at rest never has a next one. While a screencast runs, Chrome draws
+    /// the page all the same. Its first frame is as small as can be, and no other one is sent, as
+    /// nobody says that the first has arrived.
+    async fn capture(&self, params: Value) -> Result<String> {
+        let cast = json!({ "format": "jpeg", "quality": 1, "maxWidth": 16, "maxHeight": 16, "maxFramesInFlight": 1 });
+        // One that a stopped call has left behind serves as well, and ends here.
+        let _ = self.tell("Page.startScreencast", cast).await;
+        let captured = self.cdp::<Captured>("Page.captureScreenshot", params).await;
+        let _ = self.tell("Page.stopScreencast", json!({})).await;
+        Ok(captured?.data)
     }
 
     /// A picture of what is on screen, of the whole page, or of an element. Points of actions
@@ -138,11 +133,7 @@ impl Tab {
         if shot.format == ImageFormat::Jpeg {
             params["quality"] = shot.quality.unwrap_or(QUALITY).into();
         }
-        let Captured { data } = tokio::select! {
-            captured = self.cdp("Page.captureScreenshot", params) => captured?,
-            never = self.keep_drawing() => never,
-        };
-        let image = BASE64_STANDARD.decode(data).map_err(ChromeError::Image)?;
+        let image = BASE64_STANDARD.decode(self.capture(params).await?).map_err(ChromeError::Image)?;
         // Chrome rounds the size, so the picture itself says what its pixels are.
         let ratio = size_of(&image).map_or(ratio, |size| size.width / area.width);
         self.update(|state| state.picture = Picture { ratio, origin: [area.x - page_x, area.y - page_y] });

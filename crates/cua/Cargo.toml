@@ -10,6 +10,7 @@ repository.workspace = true
 clap.workspace = true
 cua-chrome.workspace = true
 cua-desktop.workspace = true
+cua-mac.workspace = true
 cua-observe.workspace = true
 cua-repl.workspace = true
 jiff.workspace = true

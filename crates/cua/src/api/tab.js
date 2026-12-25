@@ -36,21 +36,32 @@
   // (action?, options?) of the waits that take the action that causes what they wait for.
   const after = (action, options) => (typeof action === "function" ? [action, options] : [async () => {}, action]);
 
-  // `openPopup` waits for a tab that an action opens, and `onClose` is told when this one is gone.
-  return ({ id, openPopup, onClose }) => {
+  // `openPopup` waits for a tab that an action opens, `showNotes` prints what is known about
+  // the site before its first state, and `onClose` is told when this tab is gone.
+  return ({ id, openPopup, showNotes, onClose }) => {
     const act = async (what, fields, options) => answer(await request("useTab", { tab: id, action: { do: what, ...fields } }), options);
+    // The same for what prints a part of the page.
+    async function look(what, fields, options) {
+      const result = await request("useTab", { tab: id, action: { do: what, ...fields } });
+      if (options.emit !== false) showNotes({ tab: id });
+      return answer(result, options);
+    }
     const wait = options => ({ timeoutMs: timeout(options), intervalMs: options?.intervalMs });
     const load = options => ({ waitUntil: options?.waitUntil, timeoutMs: timeout(options) });
 
-    const observe = async (options = {}) => answer(await request("observeTab", { tab: id, options: { ...options, root: options.root === undefined ? undefined : aim(options.root) } }));
-    const find = (text, { role, root, limit, secrets, emit } = {}) => act("find", { search: { text: text === null ? undefined : optional(text), role, root: aim(root), limit, secrets } }, { emit });
+    async function observe(options = {}) {
+      const result = await request("observeTab", { tab: id, options: { ...options, root: options.root === undefined ? undefined : aim(options.root) } });
+      if (options.emit !== false) showNotes({ tab: id });
+      return answer(result);
+    }
+    const find = (text, { role, root, limit, secrets, emit } = {}) => look("find", { search: { text: text === null ? undefined : optional(text), role, root: aim(root), limit, secrets } }, { emit });
     async function read(format, first, second) {
       const [target, { offset, maxChars, links, secrets, emit }] = about(first, second);
-      return act("text", { target: aim(target), format, part: { offset, maxChars, links, secrets } }, { emit });
+      return look("text", { target: aim(target), format, part: { offset, maxChars, links, secrets } }, { emit });
     }
     async function table(first, second) {
       const [target, { maxRows, secrets, emit }] = about(first, second);
-      return act("table", { target: aim(target), maxRows, secrets }, { emit });
+      return look("table", { target: aim(target), maxRows, secrets }, { emit });
     }
     async function screenshot({ path, emit, ...options } = {}) {
       const image = await request("pictureTab", { tab: id, options: { ...options, target: aim(options.target) }, path });

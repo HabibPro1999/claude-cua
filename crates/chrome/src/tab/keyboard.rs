@@ -7,6 +7,7 @@ use crate::{
     page,
     tree::Element,
 };
+use cua_observe::html_to_text;
 use serde::{Deserialize, Serialize, de::IgnoredAny};
 use serde_json::{Value, json};
 use std::{sync::Arc, time::Duration};
@@ -74,27 +75,6 @@ enum SelectionType {
     Text,
     CursorBefore,
     CursorAfter,
-}
-
-/// The text of a piece of HTML, for editors that take nothing else.
-fn without_tags(html: &str) -> String {
-    let mut out = String::with_capacity(html.len());
-    let mut rest = html;
-    while let Some((text, tag)) = rest.split_once('<') {
-        out.push_str(text);
-        let Some((tag, after)) = tag.split_once('>') else {
-            out.push('<');
-            rest = tag;
-            continue;
-        };
-        let name = tag.trim().trim_end_matches('/').trim_end().to_lowercase();
-        if ["br", "/p", "/div", "/li", "/h1", "/h2", "/h3", "/h4", "/h5", "/h6"].contains(&&*name) {
-            out.push('\n');
-        }
-        rest = after;
-    }
-    out.push_str(rest);
-    out.replace("&nbsp;", " ").replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
 }
 
 impl Tab {
@@ -240,7 +220,7 @@ impl Tab {
         self.focus_on(target).await?;
         let (plain, html) = match format {
             PasteFormat::Text => (text.to_owned(), None),
-            PasteFormat::Html => (without_tags(text), Some(text)),
+            PasteFormat::Html => (html_to_text(text), Some(text)),
         };
         // The event has to be sent in the frame that has the focus.
         let frame = self.focused_frame().await;
@@ -319,16 +299,5 @@ impl Tab {
     async fn is_expanded(&self, element: &Element) -> Result<bool> {
         let tree = self.tree().await?;
         Ok(tree.find(element).is_some_and(|node| tree.nodes[node].is("expanded")))
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::without_tags;
-
-    #[test]
-    fn html_becomes_text() {
-        assert_eq!(without_tags("<p>a <b>b</b><br/>c</p>d &lt;e&gt; &amp;"), "a b\nc\nd <e> &");
-        assert_eq!(without_tags("1 < 2"), "1 < 2");
     }
 }

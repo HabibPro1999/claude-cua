@@ -1,7 +1,10 @@
 //! The tabs of Chrome as the model sees them: which ones there are, and what is printed of
 //! their states. Of a state only what changed is printed again.
 
-use crate::action::{self, ActionError, Answer, TabAction};
+use crate::{
+    action::{self, ActionError, Answer, TabAction},
+    places,
+};
 use cua_chrome::{
     Browser, Chrome, ChromeError, Keep, Observation, Options, ProfileInfo, Shot, Sockets, Tab, TabId, TabInfo, View, Wanted, site,
 };
@@ -10,9 +13,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeSet, HashMap},
-    env,
     fmt::Write as _,
-    path::PathBuf,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
 
@@ -83,21 +84,6 @@ pub(crate) struct Show {
     disable_diffing: bool,
 }
 
-/// Something that is known without asking Chrome.
-#[derive(Debug, Deserialize)]
-#[serde(tag = "what", rename_all = "camelCase")]
-pub(crate) enum Known {
-    Dialog,
-    Console {
-        level: Option<String>,
-        #[serde(default)]
-        clear: bool,
-    },
-    Requests {
-        wanted: Box<Wanted>,
-    },
-}
-
 struct Bound {
     tab: Tab,
     /// The state that was last printed. One that was only read is not what a change is
@@ -108,15 +94,6 @@ struct Bound {
 pub(crate) struct Tabs {
     chrome: Arc<Chrome>,
     bound: Mutex<HashMap<TabId, Bound>>,
-}
-
-/// Where sessions that hold tabs are recorded.
-fn records() -> Option<PathBuf> {
-    let variable = |name| env::var_os(name).filter(|value| !value.is_empty()).map(PathBuf::from);
-    variable("CLAUDE_CUA_STATE_DIR").or_else(|| {
-        let config = variable("XDG_CONFIG_HOME").or_else(|| Some(env::home_dir()?.join(".config")))?;
-        Some(config.join("claude-cua/sessions"))
-    })
 }
 
 fn has_several_profiles(tabs: &[TabInfo]) -> bool {
@@ -174,8 +151,12 @@ fn describe_profiles(profiles: &[ProfileInfo]) -> Option<String> {
 
 impl Tabs {
     pub(crate) fn new(session: &str) -> Self {
-        let options =
-            Options { session: session.to_owned(), sockets: Sockets::from_environment(), browsers: Browser::all(), records: records() };
+        let options = Options {
+            session: session.to_owned(),
+            sockets: Sockets::from_environment(),
+            browsers: Browser::all(),
+            records: places::directory("CLAUDE_CUA_STATE_DIR", "sessions"),
+        };
         Self { chrome: Chrome::new(options), bound: Mutex::default() }
     }
 
@@ -316,16 +297,27 @@ impl Tabs {
         action::perform(&self.tab(id)?, action).await
     }
 
-    pub(crate) fn know(&self, id: TabId, known: &Known) -> Result<Answer, TabError> {
+    /// The address of a tab, as far as it is known without asking.
+    pub(crate) fn address(&self, id: TabId) -> Result<String, TabError> {
+        Ok(self.tab(id)?.address())
+    }
+
+    pub(crate) async fn url(&self, id: TabId) -> Result<String, TabError> {
+        Ok(self.tab(id)?.url().await?)
+    }
+
+    pub(crate) fn dialog(&self, id: TabId) -> Result<Answer, TabError> {
+        Ok(Answer::silent(self.tab(id)?.dialog())?)
+    }
+
+    pub(crate) fn console(&self, id: TabId, level: Option<&str>, clear: bool) -> Result<Answer, TabError> {
+        Ok(Answer::silent(self.tab(id)?.logs(level, clear))?)
+    }
+
+    pub(crate) fn requests(&self, id: TabId, wanted: &Wanted) -> Result<Answer, TabError> {
         let tab = self.tab(id)?;
-        Ok(match known {
-            Known::Dialog => Answer::silent(tab.dialog())?,
-            Known::Console { level, clear } => Answer::silent(tab.logs(level.as_deref(), *clear))?,
-            Known::Requests { wanted } => {
-                let requests = tab.requests(wanted)?;
-                Answer::printed(&requests.shown, requests.render(&tab))?
-            }
-        })
+        let requests = tab.requests(wanted)?;
+        Ok(Answer::printed(&requests.shown, requests.render(&tab))?)
     }
 }
 

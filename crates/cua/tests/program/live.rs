@@ -4,7 +4,8 @@
 
 use crate::client::Client;
 use cua_desktop::{Desktop, Session};
-use std::{fs, path::PathBuf, process::Command};
+use std::{fs, path::PathBuf, process::Command, time::Duration};
+use tokio::time::{sleep, timeout};
 
 struct Dialog {
     title: String,
@@ -22,6 +23,19 @@ impl Dialog {
         let dispatcher = format!(r#"hl.dsp.exec_cmd("{command}", {{ workspace = "special:claude-cua-test silent" }})"#);
         assert!(Command::new("hyprctl").args(["dispatch", &dispatcher]).envs(session.variables()).output().unwrap().status.success());
         dialog
+    }
+
+    /// What was entered. The file is there a moment after the window is gone.
+    async fn answer(&self) -> String {
+        let written = async {
+            loop {
+                match fs::read_to_string(&self.output) {
+                    Ok(answer) => return answer,
+                    Err(_) => sleep(Duration::from_millis(50)).await,
+                }
+            }
+        };
+        timeout(Duration::from_secs(5), written).await.unwrap()
     }
 }
 
@@ -69,6 +83,6 @@ async fn a_hidden_dialog_is_filled_in() {
     client.js("await app.click(ok.index)").await;
     client.js("await cua.waitFor(async () => !(await cua.listApps({ emit: false })).some(app => app.id === 'zenity'))").await;
     let after = desktop.focused().await.unwrap().map(|window| window.address);
-    assert_eq!(fs::read_to_string(&dialog.output).unwrap(), "from JavaScript €\n");
+    assert_eq!(dialog.answer().await, "from JavaScript €\n");
     assert_eq!(before, after, "the focus moved: by the user, or by the test");
 }

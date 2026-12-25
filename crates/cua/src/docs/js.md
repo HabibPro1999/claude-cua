@@ -1,8 +1,7 @@
-Run JavaScript in a persistent REPL (top-level await; top-level bindings persist until js_reset, and a name can be declared again in a later call) with a `cua` global that controls Omarchy (Hyprland) apps and the user's real Chrome profiles.
+Run JavaScript in a persistent REPL (top-level await; top-level bindings persist until js_reset, and a name can be declared again in a later call) with a `cua` global that controls {desktop} apps and the user's real Chrome profiles.
 
 Start with one entry call. Its result includes the API reference and the initial UI state:
-  await cua.listApps()                                                    // the running apps
-  var app = await cua.getApp("zenity")                                    // bind one by its id
+{first app}
   var tab = await cua.createBrowserTab("chrome", "https://example.com")  // new agent tab in Chrome
   var tab = await cua.getTab({ url: "https://mail.google.com/" })        // existing user tab, in any Chrome profile (see cua.listTabs())
   await cua.getState()                                                    // inventory of apps and Chrome tabs

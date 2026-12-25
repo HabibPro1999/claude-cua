@@ -4,13 +4,14 @@
 //! A line holds numbers and names, and no code and no page content, unless
 //! `CLAUDE_CUA_LOG_CODE=1` asks for the code.
 
+use crate::places;
 use cua_repl::{Item, Output};
 use jiff::Timestamp;
 use regex::Regex;
 use serde::Serialize;
 use std::{
     collections::BTreeSet,
-    env, fs,
+    fs,
     io::{self, Write as _},
     path::{Path, PathBuf},
     sync::LazyLock,
@@ -93,6 +94,11 @@ fn names<'a>(pattern: &Regex, text: &'a str) -> BTreeSet<&'a str> {
     pattern.captures_iter(text).filter_map(|found| found.get(1)).map(|name| name.as_str()).collect()
 }
 
+/// The file with the lines, whether calls are logged or not.
+pub(crate) fn file() -> Option<PathBuf> {
+    Some(places::directory("CLAUDE_CUA_LOG_DIR", "log")?.join("calls.jsonl"))
+}
+
 /// Where calls are written to.
 #[derive(Debug)]
 pub(crate) struct CallLog {
@@ -104,17 +110,12 @@ pub(crate) struct CallLog {
 impl CallLog {
     /// The log that the environment asks for: none with `CLAUDE_CUA_LOG=0`.
     pub(crate) fn from_environment(session: &str) -> Option<Self> {
-        let variable = |name| env::var_os(name).filter(|value| !value.is_empty());
-        if variable("CLAUDE_CUA_LOG").is_some_and(|value| value == "0") {
+        if places::is_off("CLAUDE_CUA_LOG") {
             return None;
         }
-        let directory = variable("CLAUDE_CUA_LOG_DIR").map(PathBuf::from).or_else(|| {
-            let config = variable("XDG_CONFIG_HOME").map(PathBuf::from).or_else(|| Some(env::home_dir()?.join(".config")))?;
-            Some(config.join("claude-cua/log"))
-        })?;
         Some(Self {
-            file: directory.join("calls.jsonl"),
-            with_code: variable("CLAUDE_CUA_LOG_CODE").is_some_and(|value| value == "1"),
+            file: file()?,
+            with_code: places::variable("CLAUDE_CUA_LOG_CODE").is_some_and(|value| value == "1"),
             session: session.to_owned(),
         })
     }

@@ -10,6 +10,7 @@ mod inspect;
 mod output;
 mod rewrite;
 mod session;
+mod url;
 
 pub use output::{Item, Output};
 pub use session::{Host, HostFuture, Reply, Session, SessionError};

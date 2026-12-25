@@ -126,6 +126,25 @@ async fn cancelled_code_cannot_act_afterwards() {
 }
 
 #[tokio::test]
+async fn addresses_are_taken_apart_and_changed() {
+    let session = start().await;
+    let code = "var url = new URL('../b?x=1&x=2&y=a%20b#top', 'https://me@example.com:8080/a/c/'); [url.host, url.pathname, url.searchParams.getAll('x').join(), url.searchParams.get('y'), url.origin].join(' ')";
+    assert_eq!(eval(&session, code).await, "example.com:8080 /a/b 1,2 a b https://example.com:8080");
+    assert_eq!(
+        eval(&session, "url.searchParams.set('x', 'é&'); url.hash = ''; url").await,
+        "https://me@example.com:8080/a/b?x=%C3%A9%26&y=a+b"
+    );
+    assert_eq!(eval(&session, "url.port = '99'; url.searchParams.delete('x'); url.href").await, "https://me@example.com:99/a/b?y=a+b");
+    assert_eq!(eval(&session, "new URLSearchParams({ q: 'a b', n: 1 })").await, "q=a+b&n=1");
+    assert_eq!(
+        eval(&session, "JSON.stringify({ url, not: URL.canParse('nothing') })").await,
+        r#"{"url":"https://me@example.com:99/a/b?y=a+b","not":false}"#
+    );
+    let refused = within(&session, 10_000, "new URL('nothing')").await;
+    assert_eq!(refused.text(), "TypeError: Invalid URL \"nothing\": relative URL without a base");
+}
+
+#[tokio::test]
 async fn a_call_cancelled_while_it_waits_never_runs() {
     let session = start().await;
     let cancel = CancellationToken::new();

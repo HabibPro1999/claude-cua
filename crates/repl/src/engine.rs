@@ -9,6 +9,7 @@ use crate::{
     output::{Collector, media_type},
     rewrite::redeclarable,
     session::{Host, Reply},
+    url,
 };
 use rquickjs::{
     AsyncContext, AsyncRuntime, CatchResultExt as _, CaughtError, Ctx, Exception, Function, IntoJs, Object, Promise, TypedArray, Value,
@@ -32,7 +33,7 @@ use tokio::{
 };
 use tokio_util::task::AbortOnDropHandle;
 
-const PRELUDE: &str = include_str!("prelude.js");
+const PRELUDE: [&str; 2] = [include_str!("prelude.js"), include_str!("url.js")];
 const MAX_MEMORY: usize = 1024 * 1024 * 1024;
 const MAX_STACK: usize = 8 * 1024 * 1024;
 /// How long the code of a stopped call may still run before the session is started anew.
@@ -175,8 +176,7 @@ impl JavaScript {
             .with(|ctx| {
                 let define = || {
                     let host = host_object(&ctx, world, &running)?;
-                    ctx.eval::<Function, _>(PRELUDE)?.call::<_, ()>((host.clone(),))?;
-                    ctx.eval::<Function, _>(globals)?.call::<_, ()>((host,))
+                    PRELUDE.into_iter().chain([globals]).try_for_each(|part| ctx.eval::<Function, _>(part)?.call::<_, ()>((host.clone(),)))
                 };
                 define().catch(&ctx).map_err(|error| error.to_string())
             })
@@ -335,6 +335,7 @@ fn host_object<'js>(ctx: &Ctx<'js>, world: &World, running: &Running) -> rquickj
 
     object.set("inspect", Func::from(inspect::inspect))?;
     object.set("files", files::functions(ctx)?)?;
+    object.set("url", url::functions(ctx)?)?;
     let directory = std::env::current_dir().unwrap_or_default();
     object.set("directory", directory.to_string_lossy().into_owned())?;
     object.set("home", std::env::home_dir().unwrap_or_default().to_string_lossy().into_owned())?;

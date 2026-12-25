@@ -150,6 +150,12 @@ impl Tab {
         Ok(ended.await.unwrap_or(Loaded::Timeout))
     }
 
+    /// The address, as Chrome has reported it. It is empty before the first command.
+    #[must_use]
+    pub fn address(&self) -> String {
+        self.read(|state| state.url.clone())
+    }
+
     /// The address of the page.
     ///
     /// # Errors

@@ -3,11 +3,14 @@
 use crate::{
     action::{ActionError, Answer, TabAction},
     api,
-    apps::{Action, AppError, Apps, Show},
+    apps::{Apps, Show},
+    desktop::{Action, DesktopError},
+    doctor::{self, Report},
+    notes::{Added, NoteError, Notes, Topic},
     search::{self, Found},
-    tabs::{self, Known, Listing, Reference, TabError, Tabs},
+    tabs::{self, Listing, Reference, TabError, Tabs},
 };
-use cua_chrome::{Keep, Shot, TabId};
+use cua_chrome::{Keep, Shot, TabId, Wanted};
 use cua_observe::{Pattern, TooSlow};
 use cua_repl::{HostFuture, Reply};
 use jiff::Timestamp;
@@ -21,6 +24,14 @@ use tokio::sync::Mutex;
 #[serde(tag = "method", rename_all = "camelCase", rename_all_fields = "camelCase")]
 enum Request {
     Overview,
+    Doctor,
+    AddNote {
+        about: Subject,
+        text: String,
+    },
+    Notes {
+        about: Option<Subject>,
+    },
 
     ListApps,
     ReadClipboard,
@@ -50,6 +61,14 @@ enum Request {
     FocusWindow {
         app: String,
         title: String,
+    },
+    Menu {
+        app: String,
+        path: Vec<String>,
+    },
+    MenuItems {
+        app: String,
+        path: Vec<String>,
     },
     Act {
         app: String,
@@ -99,10 +118,36 @@ enum Request {
 
 /// A question that is answered at once.
 #[derive(Debug, Deserialize)]
-struct Question {
-    tab: TabId,
-    #[serde(flatten)]
-    known: Known,
+#[serde(tag = "what", rename_all = "camelCase")]
+enum Question {
+    Dialog {
+        tab: TabId,
+    },
+    Console {
+        tab: TabId,
+        level: Option<String>,
+        #[serde(default)]
+        clear: bool,
+    },
+    Requests {
+        tab: TabId,
+        wanted: Box<Wanted>,
+    },
+    /// What earlier sessions have learned.
+    Notes {
+        about: Subject,
+    },
+}
+
+/// What a note is about.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum Subject {
+    /// The site that a tab shows.
+    Tab(TabId),
+    /// A host or an address.
+    Site(String),
+    App(String),
 }
 
 /// A tab that stays open.
@@ -136,7 +181,9 @@ enum RequestError {
     #[error(transparent)]
     Action(#[from] ActionError),
     #[error(transparent)]
-    App(#[from] AppError),
+    Desktop(#[from] DesktopError),
+    #[error("cua.addNote: {0}")]
+    Note(#[from] NoteError),
     #[error(transparent)]
     Tab(#[from] TabError),
     #[error(transparent)]
@@ -145,18 +192,13 @@ enum RequestError {
     File { path: String, error: io::Error },
 }
 
-impl From<cua_desktop::DesktopError> for RequestError {
-    fn from(error: cua_desktop::DesktopError) -> Self {
-        Self::App(error.into())
-    }
-}
-
 /// Everything outside of the JavaScript session. It stays when the session starts anew.
 pub(crate) struct Host {
     globals: String,
     /// One action at a time, in the order in which the code asks for them.
     apps: Mutex<Apps>,
     tabs: Tabs,
+    notes: Notes,
 }
 
 /// An id for this run of the program. It ends with the process id, which is how another
@@ -172,8 +214,21 @@ impl cua_repl::Host for Host {
 
     fn peek(&self, request: Value) -> Result<Value, String> {
         let answer = || {
-            let Question { tab, known } = serde_json::from_value(request).map_err(RequestError::Arguments)?;
-            serde_json::to_value(self.tabs.know(tab, &known)?).map_err(RequestError::Answer)
+            let question = serde_json::from_value(request).map_err(RequestError::Arguments)?;
+            let answer = match question {
+                Question::Dialog { tab } => serde_json::to_value(self.tabs.dialog(tab)?),
+                Question::Console { tab, level, clear } => serde_json::to_value(self.tabs.console(tab, level.as_deref(), clear)?),
+                Question::Requests { tab, wanted } => serde_json::to_value(self.tabs.requests(tab, &wanted)?),
+                Question::Notes { about } => {
+                    let topic = match about {
+                        Subject::Tab(tab) => Topic::site(&self.tabs.address(tab)?),
+                        Subject::Site(site) => Topic::site(&site),
+                        Subject::App(app) => Topic::app(&app),
+                    };
+                    serde_json::to_value(topic.and_then(|topic| self.notes.about(&topic)))
+                }
+            };
+            answer.map_err(RequestError::Answer)
         };
         answer().map_err(|error| error.to_string())
     }
@@ -207,17 +262,66 @@ fn picture(image: Vec<u8>, path: Option<String>) -> Result<Reply, RequestError> 
 
 impl Host {
     pub(crate) fn new(session: &str) -> Arc<Self> {
-        Arc::new(Self { globals: api::globals(), apps: Mutex::default(), tabs: Tabs::new(session) })
+        Arc::new(Self { globals: api::globals(), apps: Mutex::default(), tabs: Tabs::new(session), notes: Notes::from_environment() })
     }
 
     /// Close the tabs that were opened, and give back those of the user.
     pub(crate) async fn close(&self) {
         self.tabs.finalize([]).await;
+        self.apps.lock().await.close().await;
+    }
+
+    pub(crate) async fn examine(&self) -> Report {
+        doctor::examine(&mut *self.apps.lock().await, &self.tabs).await
+    }
+
+    /// The site or the app that a note is about.
+    async fn topic(&self, about: Subject) -> Result<Topic, RequestError> {
+        let (topic, text) = match about {
+            Subject::Tab(tab) => {
+                let url = self.tabs.url(tab).await?;
+                (Topic::site(&url), url)
+            }
+            Subject::Site(site) => (Topic::site(&site), site),
+            Subject::App(app) => (Topic::app(&app), app),
+        };
+        topic.ok_or_else(|| NoteError::Nothing(text).into())
+    }
+
+    async fn add_note(&self, about: Subject, text: &str) -> Result<Answer, RequestError> {
+        let topic = self.topic(about).await?;
+        let (file, is_added) = match self.notes.add(&topic, text)? {
+            Added::Now(file) => (file, true),
+            Added::Before(file) => (file, false),
+        };
+        let shown = file.display();
+        let print = if is_added { format!("Note saved for {topic} in {shown}") } else { format!("That note is already in {shown}") };
+        Ok(Answer::printed(json!({ "file": file, "added": is_added }), print)?)
+    }
+
+    /// The notes about something, or a list of all.
+    async fn show_notes(&self, about: Option<Subject>) -> Result<Answer, RequestError> {
+        if let Some(about) = about {
+            let topic = self.topic(about).await?;
+            let text = self.notes.about(&topic).map(|hints| hints.text);
+            let print = text.clone().unwrap_or_else(|| format!("(no notes for {topic})"));
+            return Ok(Answer::printed(text, print)?);
+        }
+        let list = self.notes.list();
+        let lines: Vec<_> = list.iter().map(|note| format!("- {note}")).collect();
+        let print = if lines.is_empty() { "(no notes)".to_owned() } else { lines.join("\n") };
+        Ok(Answer::printed(list, print)?)
     }
 
     async fn answer(&self, request: Request) -> Result<Reply, RequestError> {
         match request {
             Request::Overview => json(self.overview().await?),
+            Request::Doctor => {
+                let report = self.examine().await.to_string();
+                json(Answer::printed(&report, report.clone())?)
+            }
+            Request::AddNote { about, text } => json(self.add_note(about, &text).await?),
+            Request::Notes { about } => json(self.show_notes(about).await?),
             Request::Search { state, wanted, place, limit } => {
                 let found = search::search(&state, &wanted, limit.unwrap_or(search::DEFAULT_LIMIT))?;
                 json(Printed { print: found.render(&wanted, &place), found })
@@ -249,7 +353,10 @@ impl Host {
     async fn answer_about_apps(&self, request: Request) -> Result<Reply, RequestError> {
         let mut apps = self.apps.lock().await;
         match request {
-            Request::ListApps => json(apps.desktop()?.apps().await?),
+            Request::ListApps => {
+                let (apps, print) = apps.desktop()?.apps().await?;
+                json(Answer::printed(apps, print)?)
+            }
             Request::ReadClipboard => json(apps.desktop()?.read_clipboard().await?),
             Request::WriteClipboard { text } => json(apps.desktop()?.write_clipboard(&text).await?),
             Request::BindApp { app } => {
@@ -258,11 +365,10 @@ impl Host {
             }
             Request::Observe { app, options } => json(apps.observe(&app, &options).await?),
             Request::Screenshot { app, path } => picture(apps.screenshot(&app).await?, path),
-            Request::Windows { app } => {
-                let windows = apps.desktop()?.windows(&app).await?;
-                json(windows.into_iter().map(|window| window.title).collect::<Vec<_>>())
-            }
+            Request::Windows { app } => json(apps.desktop()?.windows(&app).await?),
             Request::FocusWindow { app, title } => json(apps.focus_window(&app, &title).await?),
+            Request::Menu { app, path } => json(apps.menu(&app, &path).await?),
+            Request::MenuItems { app, path } => json(apps.desktop()?.menu_items(&app, &path).await?),
             Request::Act { app, action } => json(apps.act(&app, action).await?),
             // The others are about tabs.
             _ => done(),
@@ -274,16 +380,16 @@ impl Host {
         let apps = async { Ok::<_, RequestError>(self.apps.lock().await.desktop()?.apps().await?) };
         let (apps, tabs) = tokio::join!(apps, self.tabs.overview());
         let mut errors = Vec::new();
-        let apps = apps.unwrap_or_else(|error| {
+        let (apps, about_apps) = apps.unwrap_or_else(|error| {
             errors.push(format!("apps: {error}"));
-            Vec::new()
+            (json!([]), String::new())
         });
         let (browsers, about_tabs) = tabs.unwrap_or_else(|error| {
             errors.push(format!("chrome: {error}"));
             (json!([]), String::new())
         });
-        let mut parts = vec![list_apps(&apps), about_tabs];
-        let mut value = json!({ "apps": apps.iter().map(|id| json!({ "id": id })).collect::<Vec<_>>(), "browsers": browsers });
+        let mut parts = vec![about_apps, about_tabs];
+        let mut value = json!({ "apps": apps, "browsers": browsers });
         if !errors.is_empty() {
             let errors: Vec<_> = errors.into_iter().map(|error| format!("- {error}")).collect();
             parts.push(format!("Errors:\n{}", errors.join("\n")));
@@ -292,12 +398,4 @@ impl Host {
         parts.retain(|part| !part.is_empty());
         Ok(Answer::printed(value, parts.join("\n\n"))?)
     }
-}
-
-fn list_apps(apps: &[String]) -> String {
-    if apps.is_empty() {
-        return "No app has a window.".to_owned();
-    }
-    let apps: Vec<_> = apps.iter().map(|id| format!("- {id}")).collect();
-    format!("Running apps:\n{}", apps.join("\n"))
 }

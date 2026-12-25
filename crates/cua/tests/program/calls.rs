@@ -99,7 +99,7 @@ async fn wrong_calls_say_what_is_wrong() {
     assert!(client.error("cua.waitForTimeout(5)").await.contains("cua.waitForTimeout does not exist. Use cua.sleep(ms)."));
     assert!(client.error("cua.listApp()").await.contains("Did you mean cua.listApps()?"));
     assert!(client.error("cua.getTab(1)").await.contains("Chrome is not connected"));
-    assert!(client.error("cua.getApp()").await.contains("expects the id of a running app"));
+    assert!(client.error("cua.getApp()").await.contains("expects the id of an app"));
 }
 
 #[tokio::test]
@@ -137,4 +137,68 @@ async fn each_call_leaves_one_line_in_the_log() {
     assert_eq!((&calls[0]["sleepMs"], &calls[0]["outChars"]), (&json!(5), &json!(11)));
     assert_eq!(calls[1]["error"], "TypeError: wrong");
     assert!(!log.contains("some output"));
+}
+
+#[tokio::test]
+async fn what_a_session_has_learned_is_there_for_the_next_one() {
+    let directory = Directory::new("notes");
+    let environment = [("CLAUDE_CUA_NOTES_DIR", directory.0.to_str().unwrap())];
+    let mut client = Client::start(None, &environment).await;
+    let saved = client.js("await cua.addNote('https://dashboard.render.com/web/x', 'Deploy status is the STATUS line')").await;
+    assert!(saved.starts_with("Note saved for dashboard.render.com in ") && saved.contains("sites/render.md"), "{saved}");
+    client.js("await cua.addNote({ app: 'Editor' }, 'Save is ctrl+s'); 0").await;
+
+    let mut next = Client::start(None, &environment).await;
+    let notes = next.js("await cua.notes('dashboard.render.com')").await;
+    assert!(
+        notes.starts_with("Notes for Render (dashboard.render.com)") && notes.contains(") Deploy status is the STATUS line"),
+        "{notes}"
+    );
+    let list = next.js("await cua.notes()").await;
+    assert!(
+        list.contains("- site Render (dashboard.render.com) [built-in]") && list.contains("- app editor (editor) [learned] /"),
+        "{list}"
+    );
+    assert!(next.js("await cua.notes({ app: 'other' })").await.contains("(no notes for other)"));
+    for (code, message) in [
+        ("cua.addNote(42, 'x')", "Expected a tab, an app"),
+        ("await cua.addNote('chrome://extensions', 'x')", "is not a tab, an app, a host"),
+        ("await cua.addNote('example.com', '')", "expects the note text"),
+        ("cua.remember", "Use cua.addNote(tab | app, text)."),
+    ] {
+        let error = next.error(code).await;
+        assert!(error.contains(message), "{code}: {error}");
+    }
+}
+
+#[tokio::test]
+async fn the_doctor_names_what_is_missing() {
+    let empty = Directory::new("doctor");
+    let path = empty.0.to_str().unwrap();
+    let mut client =
+        Client::start(None, &[("XDG_RUNTIME_DIR", path), ("HYPRLAND_INSTANCE_SIGNATURE", ""), ("XDG_CONFIG_HOME", path)]).await;
+    let report = client.js("await cua.doctor()").await;
+    assert!(report.contains("✘ Desktop — No running Hyprland session"), "{report}");
+    assert!(report.contains("✘ Chrome extension — for Chrome tabs run npm i -g open-browser-use"), "{report}");
+}
+
+#[test]
+fn commands_do_their_work_without_a_session() {
+    let directory = Directory::new("commands");
+    let run = |arguments: &[&str]| {
+        let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_claude-cua"));
+        let output = command.args(arguments).env("CLAUDE_CUA_LOG_DIR", &directory.0).env("CLAUDE_CUA_NOTES", "0").output().unwrap();
+        (String::from_utf8(output.stdout).unwrap(), output.status.success())
+    };
+    let call = json!({ "ts": "2026-01-01T00:00:00.000Z", "session": "a", "ms": 40, "outChars": 8 });
+    fs::write(directory.0.join("calls.jsonl"), format!("{call}\n")).unwrap();
+    let (stats, _) = run(&["stats"]);
+    assert!(stats.starts_with("All calls (/") && stats.contains("1 js calls in 1 sessions"), "{stats}");
+    let (stats, _) = run(&["stats", "--days", "1", "--json"]);
+    assert_eq!(serde_json::from_str::<Value>(&stats).unwrap()["calls"], 0, "that call is older");
+    assert_eq!(run(&["notes"]), ("Notes are turned off (CLAUDE_CUA_NOTES=0).\n".to_owned(), true));
+    let target = directory.0.join("skill");
+    assert!(run(&["install-skill", target.to_str().unwrap()]).0.starts_with("Installed the cua skill (5 files)"));
+    assert!(target.join("SKILL.md").exists());
+    assert!(!run(&["nonsense"]).1);
 }

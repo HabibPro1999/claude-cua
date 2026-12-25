@@ -1,7 +1,7 @@
 //! The elements of a window, and what can be told from them without asking the app again.
 
 use crate::role::Role;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 /// A position in window pixels. It is written as `[x, y]`.
 #[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
@@ -295,7 +295,7 @@ pub enum FieldAccess {
 }
 
 /// A direction to scroll in.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Scroll {
     /// Towards the start.

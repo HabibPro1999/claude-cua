@@ -1,21 +1,29 @@
 //! claude-cua: computer use for Claude Code.
 //!
 //! One MCP server with one tool, a JavaScript session with a `cua` global. The code runs in
-//! [`cua_repl`], and what it asks for happens in [`cua_desktop`] and [`cua_chrome`].
+//! [`cua_repl`], and what it asks for happens in [`cua_desktop`], [`cua_mac`] and [`cua_chrome`].
 
 mod action;
 mod api;
 mod apps;
 mod call_log;
+mod desktop;
+mod doctor;
 mod host;
+mod notes;
+mod places;
 mod search;
 mod server;
+mod skill;
+mod stats;
 mod tabs;
 
 use clap::{Parser, Subcommand};
 use cua_repl::{Item, Session};
 use host::Host;
-use std::{error::Error, io, process::ExitCode, time::Duration};
+use notes::Notes;
+use stats::Summary;
+use std::{error::Error, io, path::PathBuf, process::ExitCode, time::Duration};
 use tokio_util::sync::CancellationToken;
 
 /// Computer use for Claude Code: desktop apps and the user's own Chrome.
@@ -38,6 +46,24 @@ enum Command {
         #[arg(long, default_value_t = server::DEFAULT_TIMEOUT_MS)]
         timeout_ms: u64,
     },
+    /// Check the desktop and the connection to Chrome
+    Doctor,
+    /// Tell Claude Code when and how to use this: copy the cua skill
+    InstallSkill {
+        /// Where to, instead of ~/.claude/skills/cua
+        directory: Option<PathBuf>,
+    },
+    /// List the notes about sites and apps, and where learned ones are kept
+    Notes,
+    /// Sum up the logged js calls: time, output, errors, sleeping
+    Stats {
+        /// Only the last days
+        #[arg(long)]
+        days: Option<u32>,
+        /// As JSON
+        #[arg(long)]
+        json: bool,
+    },
     /// Print the version
     Version,
 }
@@ -51,10 +77,50 @@ async fn main() -> Result<ExitCode, Box<dyn Error>> {
             let code = if code == "-" { io::read_to_string(io::stdin())? } else { code };
             run_once(&code, Duration::from_millis(timeout_ms)).await
         }
+        Command::Doctor => {
+            let host = Host::new(&host::session_id());
+            let report = host.examine().await;
+            host.close().await;
+            println!("{report}");
+            Ok(if report.is_good() { ExitCode::SUCCESS } else { ExitCode::FAILURE })
+        }
+        Command::InstallSkill { directory } => {
+            println!("{}", skill::install(directory)?);
+            Ok(ExitCode::SUCCESS)
+        }
+        Command::Notes => {
+            list_notes();
+            Ok(ExitCode::SUCCESS)
+        }
+        Command::Stats { days, json } => {
+            let file = call_log::file().ok_or("there is no home directory; set CLAUDE_CUA_LOG_DIR")?;
+            let summary = Summary::of(&file, days);
+            if json {
+                println!("{}", serde_json::to_string_pretty(&summary)?);
+            } else {
+                println!(
+                    "{} ({})\n{summary}",
+                    days.map_or_else(|| "All calls".to_owned(), |days| format!("The last {days} days")),
+                    file.display()
+                );
+            }
+            Ok(ExitCode::SUCCESS)
+        }
         Command::Version => {
             println!("{}", env!("CARGO_PKG_VERSION"));
             Ok(ExitCode::SUCCESS)
         }
+    }
+}
+
+fn list_notes() {
+    let notes = Notes::from_environment();
+    for note in notes.list() {
+        println!("{note}");
+    }
+    match notes.directory() {
+        Some(directory) => println!("Learned notes are kept in {}", directory.display()),
+        None => println!("Notes are turned off (CLAUDE_CUA_NOTES=0)."),
     }
 }
 

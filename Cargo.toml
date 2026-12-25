@@ -12,11 +12,12 @@ repository = "https://github.com/HabibPro1999/claude-cua"
 base64 = "0.23"
 cua-chrome = { path = "crates/chrome" }
 cua-desktop = { path = "crates/desktop" }
+cua-mac = { path = "crates/mac" }
 cua-observe = { path = "crates/observe" }
 cua-repl = { path = "crates/repl" }
 clap = { version = "4.6", features = ["derive"] }
 futures-util = "0.3"
-jiff = { version = "1.1", default-features = false, features = ["std"] }
+jiff = { version = "1.1", default-features = false, features = ["serde", "std"] }
 oxc_allocator = "0.164"
 oxc_ast = "0.164"
 oxc_parser = "0.164"
@@ -28,9 +29,11 @@ rquickjs = { version = "0.15", features = ["futures", "loader"] }
 rustix = { version = "1.1", features = ["process"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1.0.157", features = ["preserve_order", "raw_value"] }
+tempfile = "3"
 thiserror = "2"
 tokio = "1"
 tokio-util = "0.7"
+url = "2.5"
 zbus = { version = "6.8", default-features = false, features = ["tokio"] }
 
 [workspace.lints.rust]

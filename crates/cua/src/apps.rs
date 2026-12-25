@@ -1,7 +1,7 @@
 //! The apps of the user as the model sees them: a state is read when an action has had time
 //! to show, printed without secrets, and only what changed is printed again.
 
-use cua_desktop::{Button, Click, Desktop, DesktopError, PasteFormat, Point, Scroll, Session, View};
+use crate::desktop::{Action, Desktop, DesktopError, Reading};
 use cua_observe::{mask_secrets, tree_diff};
 use serde::{Deserialize, Serialize};
 use std::{borrow::Cow, collections::HashMap, time::Duration};
@@ -12,22 +12,13 @@ const SETTLE: Duration = Duration::from_millis(350);
 /// One state stays well below what Claude Code takes from a tool (about 25,000 tokens).
 const MAX_STATE: usize = 32_000;
 
-#[derive(Debug, thiserror::Error)]
-pub(crate) enum AppError {
-    #[error(
-        "No running Hyprland session of this user was found. Start the MCP host inside the Hyprland session, and run claude-cua doctor."
-    )]
-    NoSession,
-    #[error(transparent)]
-    Desktop(#[from] DesktopError),
-}
-
 /// How to show a state.
 #[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub(crate) struct Show {
+    #[serde(flatten)]
+    reading: Reading,
     emit: Option<bool>,
-    interactive: bool,
     secrets: bool,
     disable_diffing: bool,
     max_chars: Option<usize>,
@@ -40,54 +31,6 @@ pub(crate) struct State {
     state: String,
     /// What to print of it.
     print: Option<String>,
-}
-
-/// Something to do in an app.
-#[derive(Debug, Deserialize)]
-#[serde(tag = "do", rename_all = "camelCase")]
-pub(crate) enum Action {
-    Click {
-        target: Target,
-        #[serde(default)]
-        button: Button,
-        count: Option<u8>,
-    },
-    Drag {
-        from: Point,
-        to: Point,
-    },
-    Scroll {
-        index: usize,
-        direction: Scroll,
-        pages: Option<f64>,
-    },
-    SetValue {
-        index: usize,
-        value: String,
-    },
-    Perform {
-        index: usize,
-        name: String,
-    },
-    TypeText {
-        text: String,
-    },
-    PressKeys {
-        keys: Vec<String>,
-    },
-    Paste {
-        text: String,
-        #[serde(default)]
-        format: PasteFormat,
-    },
-}
-
-/// Where to click.
-#[derive(Debug, Deserialize)]
-#[serde(untagged, expecting = "expected an element index from the latest app.getAXState(), or [x, y] from app.getScreenshot()")]
-pub(crate) enum Target {
-    Index(usize),
-    Point(Point),
 }
 
 #[derive(Debug, Default)]
@@ -105,13 +48,17 @@ struct Known {
 }
 
 impl Apps {
-    /// The user's desktop, which may only be there after this process has started.
-    pub(crate) fn desktop(&mut self) -> Result<&mut Desktop, AppError> {
+    pub(crate) async fn close(&mut self) {
+        if let Some(desktop) = &mut self.desktop {
+            desktop.close().await;
+        }
+    }
+
+    pub(crate) fn desktop(&mut self) -> Result<&mut Desktop, DesktopError> {
         if let Some(ref mut desktop) = self.desktop {
             return Ok(desktop);
         }
-        let session = Session::find().ok_or(AppError::NoSession)?;
-        Ok(self.desktop.insert(Desktop::new(session)))
+        Ok(self.desktop.insert(Desktop::find()?))
     }
 
     fn known(&mut self, app: &str) -> &mut Known {
@@ -123,43 +70,24 @@ impl Apps {
         self.known(app).printed = None;
     }
 
-    pub(crate) async fn act(&mut self, app: &str, action: Action) -> Result<(), AppError> {
-        let done = self.run(app, action).await;
+    pub(crate) async fn act(&mut self, app: &str, action: Action) -> Result<(), DesktopError> {
+        let done = self.desktop()?.act(app, action).await;
         // An action that fails can have done a part of its work.
         self.known(app).acted = Some(Instant::now());
         done
     }
 
-    async fn run(&mut self, app: &str, action: Action) -> Result<(), AppError> {
-        let desktop = self.desktop()?;
-        match action {
-            Action::Click { target, button, count } => {
-                let click = Click { button, count: count.unwrap_or(1) };
-                match target {
-                    Target::Index(index) => desktop.click(app, index, click).await?,
-                    Target::Point(point) => desktop.click_at(app, point, click).await?,
-                }
-            }
-            Action::Drag { from, to } => desktop.drag(app, from, to).await?,
-            Action::Scroll { index, direction, pages } => desktop.scroll(app, index, direction, pages.unwrap_or(1.0)).await?,
-            Action::SetValue { index, value } => desktop.set_value(app, index, &value).await?,
-            Action::Perform { index, name } => desktop.perform(app, index, &name).await?,
-            Action::TypeText { text } => desktop.type_text(app, &text).await?,
-            Action::PressKeys { keys } => {
-                for key in &keys {
-                    desktop.press_key(app, key).await?;
-                }
-            }
-            Action::Paste { text, format } => desktop.paste(app, &text, format).await?,
-        }
-        Ok(())
+    pub(crate) async fn menu(&mut self, app: &str, path: &[String]) -> Result<Vec<String>, DesktopError> {
+        let done = self.desktop()?.menu(app, path).await;
+        self.known(app).acted = Some(Instant::now());
+        done
     }
 
-    pub(crate) async fn focus_window(&mut self, app: &str, title: &str) -> Result<String, AppError> {
+    pub(crate) async fn focus_window(&mut self, app: &str, title: &str) -> Result<String, DesktopError> {
         let focused = self.desktop()?.focus_window(app, title).await;
         // The next state can be of another window, so it is printed whole.
         *self.known(app) = Known { printed: None, acted: Some(Instant::now()) };
-        Ok(focused?)
+        focused
     }
 
     async fn settle(&self, app: &str) {
@@ -168,15 +96,14 @@ impl Apps {
         }
     }
 
-    pub(crate) async fn screenshot(&mut self, app: &str) -> Result<Vec<u8>, AppError> {
+    pub(crate) async fn screenshot(&mut self, app: &str) -> Result<Vec<u8>, DesktopError> {
         self.settle(app).await;
-        Ok(self.desktop()?.screenshot(app).await?)
+        self.desktop()?.screenshot(app).await
     }
 
-    pub(crate) async fn observe(&mut self, app: &str, show: &Show) -> Result<State, AppError> {
+    pub(crate) async fn observe(&mut self, app: &str, show: &Show) -> Result<State, DesktopError> {
         self.settle(app).await;
-        let view = if show.interactive { View::Controls } else { View::Full };
-        let mut state = self.desktop()?.observe(app).await?.render(view);
+        let mut state = self.desktop()?.observe(app, &show.reading).await?;
         if !show.secrets {
             state = mask_secrets(&state).into_owned();
         }
@@ -185,9 +112,10 @@ impl Apps {
     }
 
     fn print(&mut self, app: &str, state: &str, show: &Show) -> String {
-        let text = cut(state, show.max_chars.unwrap_or(MAX_STATE));
+        let has_controls = !matches!(self.desktop, Some(Desktop::Mac(_)));
+        let text = cut(state, show.max_chars.unwrap_or(MAX_STATE), has_controls);
         // The controls alone are always printed whole, and a change is not relative to them.
-        if show.interactive {
+        if show.reading.interactive {
             return text.into_owned();
         }
         let known = self.known(app);
@@ -198,20 +126,21 @@ impl Apps {
 }
 
 /// The whole lines of a state that fit.
-fn cut(state: &str, max_chars: usize) -> Cow<'_, str> {
+fn cut(state: &str, max_chars: usize, has_controls: bool) -> Cow<'_, str> {
     let Some((limit, _)) = state.char_indices().nth(max_chars) else { return Cow::Borrowed(state) };
     // The line that does not fit starts after the last line break before the limit.
     let end = state[..limit].rfind('\n').unwrap_or(0);
     let left = state[end..].trim_start_matches('\n').lines().count();
     let state = &state[..end];
+    let controls = if has_controls { " show only the controls with getAXState({ interactive: true })," } else { "" };
     Cow::Owned(format!(
-        "{state}\n… {left} more lines not shown. Search the whole window with app.find(text), show only the controls with getAXState({{ interactive: true }}), or raise {{ maxChars }}."
+        "{state}\n… {left} more lines not shown. Search the whole window with app.find(text),{controls} or raise {{ maxChars }}."
     ))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Apps, Show, cut};
+    use super::{Apps, Reading, Show, cut};
 
     fn state(value: &str) -> String {
         let rows: Vec<_> = (0..40).map(|row| format!("  {} label Row {row}", row + 1)).collect();
@@ -236,15 +165,22 @@ mod tests {
     fn the_controls_are_not_what_a_change_is_relative_to() {
         let mut apps = Apps::default();
         apps.print("editor", &state("a"), &Show::default());
-        assert_eq!(apps.print("editor", "3 button Save", &Show { interactive: true, ..Show::default() }), "3 button Save");
+        assert_eq!(
+            apps.print(
+                "editor",
+                "3 button Save",
+                &Show { reading: Reading { interactive: true, ..Reading::default() }, ..Show::default() }
+            ),
+            "3 button Save"
+        );
         assert_eq!(apps.print("editor", &state("a"), &Show::default()), "(no changes since the last state)");
     }
 
     #[test]
     fn a_long_state_ends_with_a_whole_line_and_advice() {
-        assert_eq!(cut("0 é\n1 é", 7), "0 é\n1 é");
-        let text = cut("0 é\n1 é\n2 é", 9);
+        assert_eq!(cut("0 é\n1 é", 7, true), "0 é\n1 é");
+        let text = cut("0 é\n1 é\n2 é", 9, true);
         assert!(text.starts_with("0 é\n1 é\n… 1 more lines not shown. Search"), "{text}");
-        assert!(cut("one long line", 3).starts_with("\n… 1 more lines"));
+        assert!(cut("one long line", 3, false).starts_with("\n… 1 more lines"));
     }
 }

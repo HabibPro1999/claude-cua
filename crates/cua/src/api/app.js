@@ -6,7 +6,7 @@
     fill: "app.setValue(index, value)", hover: "app.click(index) (apps have no hover)", doubleClick: "app.click(index, { clickCount: 2 })", dblclick: "app.click(index, { clickCount: 2 })",
     rightClick: "app.click(index, { mouseButton: \"right\" })", evaluate: "app.getAXState() (apps run no JavaScript)", getByRole: "an element index from app.getAXState()",
     getByText: "app.find(text)", search: "app.find(text)", waitFor: "app.waitForText(text)", waitForSelector: "app.waitForText(text)", locator: "an element index from app.getAXState()",
-    menu: "app.find(), app.click() or app.pressKey() for menu commands", menuItems: "app.find(), app.click() or app.pressKey() for menu commands",
+    clickMenu: "app.menu(\"File\", \"Save\")", selectMenu: "app.menu(\"File\", \"Save\")", menuBar: "app.menuItems()", getMenu: "app.menuItems(\"File\")",
     listWindows: "app.windows()", getWindows: "app.windows()", selectWindow: "app.focusWindow(title)", activateWindow: "app.focusWindow(title)", activate: "app.focusWindow(title)",
   };
 
@@ -24,10 +24,11 @@
     // tab.typeText(target, text) takes a target first. That works here too: an index or
     // [x, y] is clicked first, and null is the control that has the focus.
     async function afterTarget([first, ...rest]) {
-      if (typeof rest[0] !== "string" && !Array.isArray(rest[0])) return first;
+      if (typeof rest[0] !== "string" && !Array.isArray(rest[0])) return [first, rest[0]];
       if (first !== null && first !== undefined) await binding.click(first);
-      return rest[0];
+      return rest;
     }
+    const menuPath = args => args.flat().map(String);
 
     const binding = {
       get id() { return app; },
@@ -38,17 +39,25 @@
         return titles;
       },
       focusWindow: title => ask("focusWindow", { title: String(title) }),
-      async find(query, { limit, secrets, emit } = {}) {
-        const { matches, print } = await search(await observe({ secrets, emit: false }), query, app, limit);
+      // app.menu("File", "Export To", "PDF…")
+      menu: (...path) => ask("menu", { path: menuPath(path) }),
+      async menuItems(...path) {
+        const names = await ask("menuItems", { path: menuPath(path) });
+        show(`${path.length ? `Menu ${menuPath(path).join(" > ")}` : "Menu bar"} of ${app}: ${names.join(", ") || "(empty)"}`);
+        return names;
+      },
+      async find(query, { limit, emit, ...options } = {}) {
+        const { matches, print } = await search(await observe({ ...options, emit: false }), query, app, limit);
         show(print, { emit });
         return matches;
       },
       waitForText(query, options = {}) {
+        const { gone, timeoutMs, timeout, intervalMs, ...reading } = options;
         const check = async () => {
-          const { matches } = await search(await observe({ secrets: true, emit: false }), query, app, 1);
-          return options.gone ? !matches.length : matches[0]?.line;
+          const { matches } = await search(await observe({ ...reading, secrets: true, emit: false }), query, app, 1);
+          return gone ? !matches.length : matches[0]?.line;
         };
-        return poll(check, options, 500, `The text ${query instanceof RegExp ? query : JSON.stringify(query)} did not ${options.gone ? "go away" : "appear"} in ${app}`);
+        return poll(check, options, 500, `The text ${query instanceof RegExp ? query : JSON.stringify(query)} did not ${gone ? "go away" : "appear"} in ${app}`);
       },
       async getScreenshot({ path, emit } = {}) {
         const bytes = await ask("screenshot", { path });
@@ -56,14 +65,20 @@
         return bytes;
       },
       getAXStateAndScreenshot: async options => ({ state: await observe(options), screenshot: await binding.getScreenshot(options) }),
-      click: (target, { mouseButton, clickCount } = {}) => act("click", { target: target ?? null, button: mouseButton, count: clickCount }),
+      click: (target, { mouseButton, clickCount, clickMethod } = {}) => act("click", { target: target ?? null, button: mouseButton, count: clickCount, method: clickMethod }),
       drag: (from, to) => act("drag", { from, to }),
       scroll: (index, direction, pages) => act("scroll", { index, direction, pages }),
       setValue: (index, value) => act("setValue", { index, value: String(value) }),
       performSecondaryAction: (index, action) => act("perform", { index, name: String(action) }),
-      async typeText(...args) { await act("typeText", { text: String(await afterTarget(args)) }); },
-      async pressKey(...args) { await act("pressKeys", { keys: [await afterTarget(args)].flat().map(String) }); },
-      paste: (text, { format } = {}) => act("paste", { text: String(text), format }),
+      async typeText(...args) {
+        const [text, options] = await afterTarget(args);
+        await act("typeText", { text: String(text), method: options?.keyMethod });
+      },
+      async pressKey(...args) {
+        const [keys, options] = await afterTarget(args);
+        await act("pressKeys", { keys: [keys].flat().map(String), method: options?.keyMethod });
+      },
+      paste: (text, { format, keyMethod } = {}) => act("paste", { text: String(text), format, method: keyMethod }),
       async selectText() { throw new Error("selectText is not available for apps. Click the field, then use app.pressKey() (for example shift+Left) to select."); },
     };
     return withHints(binding, "app", APP_HINTS, "apps");

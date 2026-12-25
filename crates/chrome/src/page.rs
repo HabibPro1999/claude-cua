@@ -34,7 +34,6 @@ pub(crate) const FRAME_LINE: Function = function!("frame_line", "frame_line");
 pub(crate) const READ_TEXT: Function = function!("read_text", "frame_line", "table_rows");
 pub(crate) const READ_TABLE: Function = function!("read_table", "deep", "table_rows");
 pub(crate) const FIND_IN_TEXT: Function = function!("find_in_text");
-pub(crate) const REPAINT: Function = function!("repaint");
 pub(crate) const HOLD_DIALOGS: Function = function!("hold_dialogs");
 pub(crate) const BLUR: Function = Function("function () { this.blur?.(); }");
 pub(crate) const CONTAINS: Function = Function("function (other) { return this.contains(other); }");

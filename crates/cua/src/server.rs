@@ -94,7 +94,7 @@ fn result(output: Output) -> CallToolResult {
 #[tool_router]
 impl Server {
     #[tool(
-        description = api::JS,
+        description = api::js(),
         annotations(title = "Computer use (JavaScript)", destructive_hint = true, open_world_hint = true)
     )]
     async fn js(&self, Parameters(arguments): Parameters<JsArguments>, cancelled: CancellationToken) -> Result<CallToolResult, ErrorData> {
@@ -124,6 +124,6 @@ impl ServerHandler for Server {
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
             .with_server_info(Implementation::new("claude-cua", env!("CARGO_PKG_VERSION")))
-            .with_instructions(api::INSTRUCTIONS)
+            .with_instructions(api::instructions())
     }
 }

@@ -1,10 +1,12 @@
 // The `cua` global: the apps and the tabs that the agent works with.
-({ host, request, show, answer, timeout, poll, withHints }, createApp, createTab, docs) => {
+({ host, request, peek, show, answer, timeout, poll, withHints }, createApp, createTab, docs) => {
   const HINTS = {
     getTabs: "cua.listTabs()", tabs: "cua.listTabs()", newTab: "cua.createBrowserTab(\"chrome\", url)", createTab: "cua.createBrowserTab(\"chrome\", url)", openTab: "cua.createBrowserTab(\"chrome\", url)",
     openApp: "cua.getApp(id)", launchApp: "cua.getApp(id)", apps: "cua.listApps()", clipboard: "cua.readClipboard() or cua.writeClipboard(text)",
     getClipboard: "cua.readClipboard()", setClipboard: "cua.writeClipboard(text)", waitForPopup: "tab.waitForPopup(() => tab.click(target))",
     screenshot: "tab.getScreenshot() or app.getScreenshot()", getScreenshot: "tab.getScreenshot() or app.getScreenshot()",
+    addSiteNote: "cua.addNote(tab, text)", saveNote: "cua.addNote(tab | app, text)", remember: "cua.addNote(tab | app, text)",
+    getNotes: "cua.notes(tab | app)", siteNotes: "cua.notes(tab)", playbook: "cua.notes(tab | app)", check: "cua.doctor()", diagnose: "cua.doctor()",
     wait: "cua.waitFor(fn) or cua.sleep(ms)", waitForTimeout: "cua.sleep(ms)", waitUntil: "cua.waitFor(fn)", poll: "cua.waitFor(fn)",
   };
   const shown = new Set();
@@ -14,10 +16,27 @@
   const apps = new Map();
   const tabs = new Map();
 
+  // Notes are printed once, before the first state of their site or app.
+  const noted = new Set();
+  function showNotes(about) {
+    const notes = peek("notes", { about });
+    if (!notes || noted.has(notes.id)) return;
+    noted.add(notes.id);
+    show(notes.text);
+  }
+  // What a note is about: a bound tab or app, a host or an address, or { app: name }.
+  function subject(target) {
+    for (const [tab, binding] of tabs) if (binding === target) return { tab };
+    for (const [app, binding] of apps) if (binding === target) return { app };
+    if (typeof target === "string") return apps.has(target) ? { app: target } : { site: target };
+    if (Object(target) === target && typeof target.app === "string") return { app: target.app };
+    throw new Error("Expected a tab, an app, a host or URL (\"dashboard.render.com\"), or { app: \"editor\" }.");
+  }
+
   async function bindTab({ id, profile }) {
     if (!tabs.has(id)) {
       await request("bindTab", { tab: id, profile });
-      tabs.set(id, createTab({ id, openPopup, onClose: id => tabs.delete(id) }));
+      tabs.set(id, createTab({ id, openPopup, showNotes, onClose: id => tabs.delete(id) }));
     }
     return tabs.get(id);
   }
@@ -36,19 +55,16 @@
       showDocs("core");
       return answer(await request("overview"), options);
     },
-    async listApps(options) {
-      const ids = await request("listApps");
-      show(ids.length ? `Running apps:\n${ids.map(id => `- ${id}`).join("\n")}` : "No app has a window.", options);
-      return ids.map(id => ({ id }));
-    },
+    listApps: async options => answer(await request("listApps"), options),
     async getApp(target, options) {
       showDocs("core", "apps");
       const id = target?.id ?? target;
-      if (typeof id !== "string" || !id) throw new Error("cua.getApp expects the id of a running app from cua.listApps().");
+      if (typeof id !== "string" || !id) throw new Error("cua.getApp expects the id of an app from cua.listApps().");
       if (!apps.has(id)) {
         await request("bindApp", { app: id });
         apps.set(id, createApp(id));
       }
+      if (options?.emit !== false) showNotes({ app: id });
       await apps.get(id).getAXState({ emit: options?.emit, disableDiffing: true });
       return apps.get(id);
     },
@@ -90,6 +106,10 @@
       tabs.clear();
     },
 
+    addNote: async (target, text) => answer(await request("addNote", { about: subject(target), text: String(text ?? "") })),
+    notes: async target => answer(await request("notes", { about: target === undefined ? undefined : subject(target) })),
+    doctor: async () => answer(await request("doctor")),
+
     readClipboard: () => request("readClipboard"),
     writeClipboard: text => request("writeClipboard", { text: String(text ?? "") }),
     async waitFor(check, options) {
@@ -103,10 +123,5 @@
       show(text);
     },
   };
-  // Until these parts are here, they say so.
-  const missing = what => async () => { throw new Error(`This version of claude-cua has no ${what} yet.`); };
-  for (const name of ["addNote", "notes"]) cua[name] = missing("notes");
-  cua.doctor = missing("doctor");
-
   Object.defineProperty(globalThis, "cua", { value: withHints(cua, "cua", HINTS), configurable: false, writable: false });
 }
