@@ -189,4 +189,10 @@ fn commands_do_their_work_without_a_session() {
     assert!(run(&["install-skill", target.to_str().unwrap()]).0.starts_with("Installed the cua skill (5 files)"));
     assert!(target.join("SKILL.md").exists());
     assert!(!run(&["nonsense"]).1);
+
+    // Nobody reads what this one prints, as after `head`.
+    let (reader, writer) = std::io::pipe().unwrap();
+    drop(reader);
+    let mut version = std::process::Command::new(env!("CARGO_BIN_EXE_claude-cua"));
+    assert!(version.arg("version").stdout(writer).status().unwrap().success());
 }

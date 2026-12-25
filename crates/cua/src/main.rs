@@ -23,7 +23,14 @@ use cua_repl::{Item, Session};
 use host::Host;
 use notes::Notes;
 use stats::Summary;
-use std::{error::Error, io, path::PathBuf, process::ExitCode, time::Duration};
+use std::{
+    error::Error,
+    fmt::Display,
+    io::{self, Write as _},
+    path::PathBuf,
+    process::ExitCode,
+    time::Duration,
+};
 use tokio_util::sync::CancellationToken;
 
 /// Computer use for Claude Code: desktop apps and the user's own Chrome.
@@ -81,47 +88,51 @@ async fn main() -> Result<ExitCode, Box<dyn Error>> {
             let host = Host::new(&host::session_id());
             let report = host.examine().await;
             host.close().await;
-            println!("{report}");
+            print(&report)?;
             Ok(if report.is_good() { ExitCode::SUCCESS } else { ExitCode::FAILURE })
         }
         Command::InstallSkill { directory } => {
-            println!("{}", skill::install(directory)?);
+            print(&skill::install(directory)?)?;
             Ok(ExitCode::SUCCESS)
         }
         Command::Notes => {
-            list_notes();
+            print(&list_of_notes())?;
             Ok(ExitCode::SUCCESS)
         }
         Command::Stats { days, json } => {
             let file = call_log::file().ok_or("there is no home directory; set CLAUDE_CUA_LOG_DIR")?;
             let summary = Summary::of(&file, days);
             if json {
-                println!("{}", serde_json::to_string_pretty(&summary)?);
+                print(&serde_json::to_string_pretty(&summary)?)?;
             } else {
-                println!(
-                    "{} ({})\n{summary}",
-                    days.map_or_else(|| "All calls".to_owned(), |days| format!("The last {days} days")),
-                    file.display()
-                );
+                let calls = days.map_or_else(|| "All calls".to_owned(), |days| format!("The last {days} days"));
+                print(&format!("{calls} ({})\n{summary}", file.display()))?;
             }
             Ok(ExitCode::SUCCESS)
         }
         Command::Version => {
-            println!("{}", env!("CARGO_PKG_VERSION"));
+            print(&env!("CARGO_PKG_VERSION"))?;
             Ok(ExitCode::SUCCESS)
         }
     }
 }
 
-fn list_notes() {
+/// Print a line. A reader that has seen enough, such as `head`, is no problem.
+fn print(text: &dyn Display) -> io::Result<()> {
+    match writeln!(io::stdout(), "{text}") {
+        Err(error) if error.kind() == io::ErrorKind::BrokenPipe => Ok(()),
+        written => written,
+    }
+}
+
+fn list_of_notes() -> String {
     let notes = Notes::from_environment();
-    for note in notes.list() {
-        println!("{note}");
-    }
-    match notes.directory() {
-        Some(directory) => println!("Learned notes are kept in {}", directory.display()),
-        None => println!("Notes are turned off (CLAUDE_CUA_NOTES=0)."),
-    }
+    let mut lines: Vec<_> = notes.list().iter().map(ToString::to_string).collect();
+    lines.push(match notes.directory() {
+        Some(directory) => format!("Learned notes are kept in {}", directory.display()),
+        None => "Notes are turned off (CLAUDE_CUA_NOTES=0).".to_owned(),
+    });
+    lines.join("\n")
 }
 
 async fn run_once(code: &str, limit: Duration) -> Result<ExitCode, Box<dyn Error>> {
@@ -131,9 +142,9 @@ async fn run_once(code: &str, limit: Duration) -> Result<ExitCode, Box<dyn Error
     let output = output?;
     for item in &output.items {
         match item {
-            Item::Text(text) => println!("{text}"),
+            Item::Text(text) => print(text)?,
             Item::Image { data, media_type } => {
-                println!("[{media_type}, {} KB. getScreenshot({{ path }}) saves it]", data.len() / 4 * 3 / 1024);
+                print(&format!("[{media_type}, {} KB. getScreenshot({{ path }}) saves it]", data.len() / 4 * 3 / 1024))?;
             }
         }
     }
