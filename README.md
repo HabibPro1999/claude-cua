@@ -7,7 +7,7 @@
 **Let Claude Code use your desktop apps and your real Chrome, while you keep working.**
 
 [![test](https://github.com/HabibPro1999/claude-cua/actions/workflows/test.yml/badge.svg)](https://github.com/HabibPro1999/claude-cua/actions/workflows/test.yml)
-![Node.js 22+](https://img.shields.io/badge/node-%E2%89%A5%2022-408572)
+![Rust 1.101](https://img.shields.io/badge/rust-1.101-408572)
 ![Hyprland and macOS](https://img.shields.io/badge/desktop-Hyprland%20%7C%20macOS-408572)
 [![MIT license](https://img.shields.io/badge/license-MIT-408572)](LICENSE)
 
@@ -43,28 +43,31 @@ await tab.getAXState();                                                 // look 
 
 ## Quick start
 
-You need Node.js 22 or later, and the [requirements](#requirements) of your desktop.
+You need [Rust](https://rustup.rs) with a C compiler to build it, and the
+[requirements](#requirements) of your desktop.
 
 ```sh
 git clone https://github.com/HabibPro1999/claude-cua.git
 cd claude-cua
-npm ci
-node bin/claude-cua.mjs doctor            # checks the desktop and the Chrome connection
+cargo install --locked --path crates/cua   # puts claude-cua in ~/.cargo/bin
 
-claude mcp add --scope user cua -- "$(command -v node)" "$PWD/bin/claude-cua.mjs" mcp
-node bin/claude-cua.mjs install-skill     # copies skill/cua to ~/.claude/skills/cua
+claude-cua doctor                          # checks the desktop and the Chrome connection
+claude mcp add --scope user cua -- "$(command -v claude-cua)" mcp
+claude-cua install-skill                   # writes the skill to ~/.claude/skills/cua
 ```
+
+The result is one program. It needs neither Node.js nor this folder to run.
 
 Start a new Claude Code session, then ask for something like *"open the release page in Chrome
 and copy the version into my notes app"*. The tools are `mcp__cua__js` and `mcp__cua__js_reset`.
-Run `install-skill` again after you change the skill.
+Run `cargo install` and `install-skill` again to update.
 
 ### Requirements
 
 | For | You need |
 |---|---|
 | **Omarchy / Hyprland** | A logged-in Hyprland session with Lua dispatchers, plus `hyprctl`, `grim`, `wtype`, `wl-clipboard` and `xkbcli` (comes with Hyprland). Install missing tools with `omarchy pkg add grim wtype wl-clipboard` |
-| **macOS 14+** | Accessibility and Screen Recording permission for Open Computer Use |
+| **macOS 14+** | The Open Computer Use runtime: `npm i -g open-computer-use`, with Accessibility and Screen Recording permission |
 | **Chrome tabs** | The Open Browser Use host and extension: `npm i -g open-browser-use && open-browser-use setup`, then approve the extension in each profile you want to use |
 
 Desktop control works without Chrome. In that case `doctor` still reports the missing Chrome
@@ -98,17 +101,19 @@ More in [Known limits](docs/guide.md#known-limits).
 ## Development
 
 ```sh
-npm test       # unit tests, no desktop needed
-npm run e2e    # end-to-end in Chrome, plus Calculator on macOS
+cargo test --workspace                                                    # no desktop needed
+cargo test -p claude-cua --test program browser -- --ignored --nocapture  # in your Chrome
 ```
 
-GitHub Actions runs the unit tests on Linux and macOS. See [docs/development.md](docs/development.md)
-for the desktop tests and the evals.
+GitHub Actions runs the checks on Linux and macOS, and works in Calculator on a real Mac. See
+[docs/development.md](docs/development.md) for the parts of the code, the desktop tests and the
+evals.
 
 ## Credits
 
-The Linux and macOS runtimes and parts of the REPL adapter come from
-[open-codex-computer-use](https://github.com/iFurySt/open-codex-computer-use) (MIT).
+Mac apps are controlled through the runtime of
+[open-codex-computer-use](https://github.com/iFurySt/open-codex-computer-use) (MIT), whose REPL
+adapter was the model for the JavaScript session.
 Chrome control goes through [open-browser-use](https://github.com/iFurySt/open-browser-use) (MIT).
 See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 

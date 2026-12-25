@@ -23,10 +23,23 @@ jobs:
       - run: cargo clippy --workspace --all-targets --locked -- --deny warnings
       - run: cargo test --workspace --locked
       - run: cargo run --package claude-cua --locked -- version
-      # Calculator, with the real runtime. The runner has the permissions that it asks for.
-      - if: runner.os == 'macOS'
+      # The rest works in Calculator, through the real Open Computer Use runtime.
+      - name: Install the macOS runtime
+        if: runner.os == 'macOS'
+        run: npm install --global open-computer-use@1.1.7
+      # A user does this in System Settings. The images of GitHub do it in the same way:
+      # https://github.com/actions/runner-images/blob/main/images/macos/scripts/build/configure-tccdb-macos.sh
+      - name: Give the runtime its permissions on this machine
+        if: runner.os == 'macOS'
         run: |
-          npm install --global open-computer-use@1.1.7
-          target/debug/claude-cua doctor || true
-          cargo test --workspace --locked runtime -- --ignored
+          for service in Accessibility PostEvent ScreenCapture; do
+            sudo sqlite3 "/Library/Application Support/com.apple.TCC/TCC.db" \
+              "INSERT OR REPLACE INTO access (service, client, client_type, auth_value, auth_reason, auth_version)
+               VALUES ('kTCCService$service', 'com.ifuryst.opencomputeruse', 0, 2, 4, 1)"
+          done
+      - name: Control Calculator
+        if: runner.os == 'macOS'
+        run: |
+          target/debug/claude-cua doctor || true # it also misses Chrome
+          cargo test --package cua-mac --locked -- --ignored
           cargo test --package claude-cua --test program --locked live_mac -- --ignored

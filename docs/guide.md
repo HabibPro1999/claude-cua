@@ -202,7 +202,7 @@ and `troubleshooting.md` (messages and symptoms with their fixes).
 
 - A `js` call that reaches its timeout, or that you interrupt, is stopped at its next
   `cua` step and keeps its bindings. Only code that never yields (a busy loop) makes
-  claude-cua replace the REPL worker, which drops the bindings.
+  claude-cua start a new JavaScript session, which drops the bindings.
 - A top-level name can be declared again in a later call (`const tab = …` twice works).
 - A tab held by a session whose server is gone is taken by the next session that binds
   it.

@@ -2,13 +2,9 @@
 
 ## open-computer-use
 
-claude-cua depends on the `open-computer-use` npm package for its Linux and macOS
-runtimes, and adapts parts of its Node adapter:
-
-- `src/repl/session.mjs` — `PersistentJavaScriptSession` and output helpers
-- `src/repl/worker-session.mjs` — `WorkerJavaScriptSession`
-- `src/backends/native.mjs` — `JsonLinePeer`
-- `src/apps/app.mjs` — `parseListApps`
+On macOS, claude-cua starts the Open Computer Use runtime, which is installed separately. The
+JavaScript session in `crates/repl` and the list of apps in `crates/mac/src/apps.rs` follow
+the design of its Node.js adapter.
 
 Source: https://github.com/iFurySt/open-codex-computer-use
 
@@ -38,11 +34,10 @@ SOFTWARE.
 
 ## open-browser-use
 
-claude-cua talks to the Open Browser Use Chrome extension and native host over
-their documented socket protocol (MIT, https://github.com/iFurySt/open-browser-use,
-Copyright (c) 2026 Leo, same license text as above). The `open-browser-use-sdk`
-dependency was removed; the socket client in `src/backends/browser.mjs` is original.
+claude-cua talks to the Open Browser Use Chrome extension and native host over their
+documented socket protocol (MIT, https://github.com/iFurySt/open-browser-use, Copyright (c)
+2026 Leo, same license text as above).
 
-`src/backends/profiles.mjs` adapts the profile lookup of the `open-browser-use` CLI
-(`resolveProfileForInstanceID`: find the extension instance id in each profile's
-extension storage) to JavaScript.
+`crates/chrome/src/profiles.rs` adapts the profile lookup of the `open-browser-use` CLI
+(`resolveProfileForInstanceID`: find the instance id of the extension in the extension
+storage of each profile) to Rust.

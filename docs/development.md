@@ -1,20 +1,52 @@
 # Development
 
+The Rust version and its tools are in `rust-toolchain.toml`; `rustup` installs them by itself.
+
+## The parts
+
+| Crate | What it does |
+|---|---|
+| `crates/cua` | The program: the MCP server, the `cua` API, notes, the call log, the commands |
+| `crates/repl` | The JavaScript session (QuickJS): bindings that stay, and calls that can be stopped |
+| `crates/chrome` | The tabs of every Chrome profile, through the Open Browser Use extension |
+| `crates/desktop` | Hyprland windows: AT-SPI, keys, pointer, clipboard, screenshots |
+| `crates/mac` | Mac apps: the Open Computer Use runtime and System Events |
+| `crates/observe` | What the others share: diffs of states, and the masking of secrets |
+| `crates/testsite` | The web pages of the browser tests and the evals |
+| `crates/evals` | Small tasks for a real Claude Code, see [Evals](configuration.md#evals) |
+
+The API that the model sees is JavaScript in `crates/cua/src/api`, and its documentation is in
+`crates/cua/src/docs`.
+
+## Checks
+
 ```sh
-npm test            # unit tests
-npm run e2e         # end-to-end through MCP: a local site in Chrome, plus Calculator on macOS
-                    # (-- --only name,name  --no-apps  --show to print each step's output)
-npm run e2e:background  # works in a Zenity dialog on a hidden workspace; you keep the focus
-npm run e2e:omarchy   # takes focus in a temporary Zenity dialog, no Chrome needed
-npm run e2e:takeover  # tab ownership between sessions, against the real extension
-npm run e2e:shutdown  # session-end cleanup, against the real extension
-npm run evals         # real model on the test pages (spends tokens; -- --only id --show)
+cargo fmt --check
+cargo clippy --workspace --all-targets -- --deny warnings
+cargo test --workspace
 ```
 
-GitHub Actions runs the unit tests on Linux and macOS. The other tests need a desktop.
-To run `e2e:omarchy` without losing the focus, start a second `Hyprland` in a window, give it
-a monitor with `hyprctl output create headless`, and pass its `HYPRLAND_INSTANCE_SIGNATURE`
-and `WAYLAND_DISPLAY`.
+They need no desktop, and GitHub Actions runs them on Linux and macOS.
 
-The end-to-end test runs with Chrome in the background, which is the normal
-condition for an agent.
+## Tests on the desktop
+
+These work in real apps, so they only run when you ask for them. The first three leave you the
+focus:
+
+```sh
+# In background tabs of your Chrome: each file in crates/cua/tests/program/steps is one js call
+cargo test -p claude-cua --test program browser -- --ignored --nocapture
+# In a Zenity dialog on a hidden workspace, from the MCP call to the app
+cargo test -p claude-cua --test program live -- --ignored
+cargo test -p cua-desktop --test background -- --ignored
+# In a Chrome window of its own, which opens on the desktop
+cargo test -p cua-desktop --test chromium -- --ignored
+# With the focus, the pointer and the clipboard
+cargo test -p cua-desktop --test focus -- --ignored --test-threads=1
+# In Calculator, on macOS
+cargo test -p claude-cua --test program live_mac -- --ignored
+```
+
+To keep the focus during the `focus` tests, start a second `Hyprland` in a window, give it a
+monitor with `hyprctl output create headless`, and pass its `HYPRLAND_INSTANCE_SIGNATURE` and
+`WAYLAND_DISPLAY`.

@@ -14,7 +14,7 @@ const STEPS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/program/steps");
 
 /// Bind the tab with this address and print its title.
 fn bind(url: &str, options: &str) -> String {
-    format!("var tab = await cua.getTab({{ url: '{url}' }}, {{ emit: false, {options} }}); await tab.title()")
+    format!("var tab = await cua.getTab({{ url: '{url}' }}, {{ emit: false, {options} }}); nodeRepl.write('bound ' + await tab.title())")
 }
 
 #[tokio::test]
@@ -51,15 +51,15 @@ async fn a_tab_belongs_to_one_session_at_a_time() {
 
     let mut killed = Client::with_chrome(&directory.0).await;
     // The first call also prints the guide.
-    assert!(killed.js(&bind(&url, "")).await.ends_with("\nSecond Page"));
+    assert!(killed.js(&bind(&url, "")).await.contains("bound Second Page"));
     killed.kill().await;
     let mut second = Client::with_chrome(&directory.0).await;
-    assert!(second.js(&bind(&url, "")).await.ends_with("\nSecond Page"), "its session is over");
+    assert!(second.js(&bind(&url, "")).await.contains("bound Second Page"), "its session is over");
 
     let mut third = Client::with_chrome(&directory.0).await;
     let refusal = third.error(&bind(&url, "")).await;
     assert!(refusal.contains("is in use by another running session"), "{refusal}");
-    assert_eq!(third.js(&bind(&url, "takeover: true")).await, "Second Page");
+    assert_eq!(third.js(&bind(&url, "takeover: true")).await, "bound Second Page");
     let loss = second.error("await tab.title()").await;
     assert!(loss.contains("is in use by another running session"), "{loss}");
 
