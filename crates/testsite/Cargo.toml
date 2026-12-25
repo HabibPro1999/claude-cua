@@ -1,0 +1,17 @@
+[package]
+name = "cua-testsite"
+description = "The web pages that the browser tests and the evals work on."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+tokio = { workspace = true, features = ["io-util", "net", "rt", "time"] }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros"] }
+
+[lints]
+workspace = true

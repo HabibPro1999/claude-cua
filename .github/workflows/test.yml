@@ -23,3 +23,10 @@ jobs:
       - run: cargo clippy --workspace --all-targets --locked -- --deny warnings
       - run: cargo test --workspace --locked
       - run: cargo run --package claude-cua --locked -- version
+      # Calculator, with the real runtime. The runner has the permissions that it asks for.
+      - if: runner.os == 'macOS'
+        run: |
+          npm install --global open-computer-use@1.1.7
+          target/debug/claude-cua doctor || true
+          cargo test --workspace --locked runtime -- --ignored
+          cargo test --package claude-cua --test program --locked live_mac -- --ignored

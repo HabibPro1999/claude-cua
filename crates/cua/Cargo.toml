@@ -23,6 +23,7 @@ tokio = { workspace = true, features = ["io-std", "macros", "rt", "signal", "syn
 tokio-util.workspace = true
 
 [dev-dependencies]
+cua-testsite.workspace = true
 tokio = { workspace = true, features = ["io-util", "process"] }
 
 [lints]

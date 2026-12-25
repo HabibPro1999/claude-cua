@@ -1,4 +1,3 @@
-node_modules/
 *.log
-evals/results/
+/crates/evals/results
 /target

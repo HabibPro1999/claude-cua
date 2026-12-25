@@ -1,13 +1,35 @@
 //! A small MCP client that talks to the real program.
 
 use serde_json::{Value, json};
-use std::{path::Path, process::Stdio, time::Duration};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    process::Stdio,
+    time::Duration,
+};
 use tokio::{
     io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader, Lines},
     process::{Child, ChildStdin, ChildStdout, Command},
 };
 
-const PATIENCE: Duration = Duration::from_secs(30);
+const PATIENCE: Duration = Duration::from_mins(2);
+
+/// A directory that goes away with the test.
+pub struct Directory(pub PathBuf);
+
+impl Directory {
+    pub fn new(name: &str) -> Self {
+        let path = std::env::temp_dir().join(format!("claude-cua-{name}-{}", std::process::id()));
+        fs::create_dir_all(&path).unwrap();
+        Self(path)
+    }
+}
+
+impl Drop for Directory {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
 
 pub struct Client {
     child: Child,
@@ -17,19 +39,32 @@ pub struct Client {
 }
 
 impl Client {
-    /// Start the program and introduce this client. Calls are logged when there is a directory.
+    /// Start the program without the Chrome, the notes and the sessions of the user, unless
+    /// the environment says so. Calls are logged when there is a directory.
     pub async fn start(log: Option<&Path>, environment: &[(&str, &str)]) -> Self {
         let mut command = Command::new(env!("CARGO_BIN_EXE_claude-cua"));
-        command.arg("mcp").stdin(Stdio::piped()).stdout(Stdio::piped()).kill_on_drop(true);
         match log {
             Some(directory) => command.env("CLAUDE_CUA_LOG_DIR", directory).env_remove("CLAUDE_CUA_LOG"),
             None => command.env("CLAUDE_CUA_LOG", "0"),
         };
-        // Without the Chrome, the notes and the sessions of the user, unless a test says so.
         let own =
             ["CLAUDE_CUA_OBU_SOCKET_DIR", "CHROME_USER_DATA_DIR", "CHROME_CONFIG_HOME", "CLAUDE_CUA_NOTES_DIR", "CLAUDE_CUA_STATE_DIR"];
-        command.envs(own.map(|name| (name, "/nonexistent")));
-        let mut child = command.envs(environment.iter().copied()).spawn().unwrap();
+        command.envs(own.map(|name| (name, "/nonexistent"))).envs(environment.iter().copied()).kill_on_drop(true);
+        Self::introduce(command).await
+    }
+
+    /// Start the program with the user's Chrome. Its notes, log and sessions are in the
+    /// directory. When a test fails, the program ends by itself, and closes its tabs.
+    pub async fn with_chrome(directory: &Path) -> Self {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_claude-cua"));
+        command.env_remove("CLAUDE_CUA_LOG").env("CLAUDE_CUA_LOG_DIR", directory.join("log"));
+        command.env_remove("CLAUDE_CUA_NOTES").env("CLAUDE_CUA_NOTES_DIR", directory.join("notes"));
+        command.env("CLAUDE_CUA_STATE_DIR", directory.join("sessions"));
+        Self::introduce(command).await
+    }
+
+    async fn introduce(mut command: Command) -> Self {
+        let mut child = command.arg("mcp").stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
         let (input, output) = (child.stdin.take(), BufReader::new(child.stdout.take().unwrap()).lines());
         let mut client = Self { child, input, output, next_id: 1 };
         let about = json!({ "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": { "name": "test", "version": "1" } });
@@ -90,6 +125,11 @@ impl Client {
         let (text, is_error) = self.run(code).await;
         assert!(is_error, "{code}\n{text}");
         text
+    }
+
+    /// End the program before it can clean up.
+    pub async fn kill(mut self) {
+        self.child.kill().await.unwrap();
     }
 
     /// Go away, and wait for the program to end.

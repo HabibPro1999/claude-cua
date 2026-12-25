@@ -206,6 +206,7 @@ dependencies = [
  "cua-mac",
  "cua-observe",
  "cua-repl",
+ "cua-testsite",
  "jiff",
  "regex",
  "rmcp",
@@ -269,6 +270,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "cua-evals"
+version = "0.4.0"
+dependencies = [
+ "clap",
+ "cua-testsite",
+ "jiff",
+ "regex",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
 name = "cua-mac"
 version = "0.4.0"
 dependencies = [
@@ -309,6 +324,13 @@ dependencies = [
  "tokio",
  "tokio-util",
  "url",
+]
+
+[[package]]
+name = "cua-testsite"
+version = "0.4.0"
+dependencies = [
+ "tokio",
 ]
 
 [[package]]

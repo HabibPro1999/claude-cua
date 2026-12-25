@@ -1,25 +1,12 @@
 //! The program as an MCP client sees it. No desktop is needed.
 
-use crate::client::{Client, text};
+use crate::client::{Client, Directory, text};
 use serde_json::{Value, json};
-use std::{fs, path::PathBuf, time::Instant};
+use std::{fs, time::Instant};
 
-/// A directory that goes away with the test.
-struct Directory(PathBuf);
-
-impl Directory {
-    fn new(name: &str) -> Self {
-        let path = std::env::temp_dir().join(format!("claude-cua-{name}-{}", std::process::id()));
-        fs::create_dir_all(&path).unwrap();
-        Self(path)
-    }
-}
-
-impl Drop for Directory {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
+/// What the program says where there are no apps to control.
+const NO_APPS: &str =
+    if cfg!(target_os = "macos") { "The Open Computer Use runtime is not installed" } else { "No running Hyprland session" };
 
 #[tokio::test]
 async fn it_offers_two_tools() {
@@ -115,13 +102,13 @@ async fn waiting_ends_with_a_value_or_with_the_last_problem() {
 async fn without_a_desktop_it_still_runs_and_says_so() {
     let empty = Directory::new("no-desktop");
     let path = empty.0.to_str().unwrap();
-    let mut client = Client::start(None, &[("XDG_RUNTIME_DIR", path), ("HYPRLAND_INSTANCE_SIGNATURE", "")]).await;
+    let mut client = Client::start(None, &[("PATH", path), ("XDG_RUNTIME_DIR", path), ("HYPRLAND_INSTANCE_SIGNATURE", "")]).await;
     let state = client.js("await cua.getState()").await;
-    assert!(state.contains("## claude-cua: computer use") && state.contains("- apps: No running Hyprland session"), "{state}");
+    assert!(state.contains("## claude-cua: computer use") && state.contains(&format!("- apps: {NO_APPS}")), "{state}");
     assert!(state.contains("- chrome: "), "{state}");
     // The guide is printed once.
     assert!(!client.js("await cua.getState()").await.contains("## claude-cua"));
-    assert!(client.js("cua.help('apps')").await.starts_with("## App (Omarchy"));
+    assert!(client.js("cua.help('apps')").await.starts_with("## App ("));
 }
 
 #[tokio::test]
@@ -176,9 +163,10 @@ async fn the_doctor_names_what_is_missing() {
     let empty = Directory::new("doctor");
     let path = empty.0.to_str().unwrap();
     let mut client =
-        Client::start(None, &[("XDG_RUNTIME_DIR", path), ("HYPRLAND_INSTANCE_SIGNATURE", ""), ("XDG_CONFIG_HOME", path)]).await;
+        Client::start(None, &[("PATH", path), ("XDG_RUNTIME_DIR", path), ("HYPRLAND_INSTANCE_SIGNATURE", ""), ("XDG_CONFIG_HOME", path)])
+            .await;
     let report = client.js("await cua.doctor()").await;
-    assert!(report.contains("✘ Desktop — No running Hyprland session"), "{report}");
+    assert!(report.contains(&format!(" — {NO_APPS}")), "{report}");
     assert!(report.contains("✘ Chrome extension — for Chrome tabs run npm i -g open-browser-use"), "{report}");
 }
 
