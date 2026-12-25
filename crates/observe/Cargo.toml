@@ -1,6 +1,6 @@
 [package]
 name = "cua-observe"
-description = "What an observation prints: changed lines only, with secrets masked."
+description = "What a model looks for and what it is shown: patterns, changed lines, masked secrets."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -8,6 +8,12 @@ repository.workspace = true
 
 [dependencies]
 regex.workspace = true
+regress.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
 
 [lints]
 workspace = true

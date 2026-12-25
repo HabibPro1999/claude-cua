@@ -1,7 +1,8 @@
 //! Finding elements in a state. The state is an indented tree, so an element is inside the
 //! nearest lines above it that are indented less.
 
-use serde::{Deserialize, Serialize};
+use cua_observe::{Pattern, TooSlow};
+use serde::Serialize;
 use std::fmt::Write as _;
 
 /// How many of the elements around a match are named.
@@ -9,16 +10,6 @@ const MAX_PATH: usize = 2;
 /// How much of each of them is shown.
 const MAX_NAME: usize = 50;
 pub(crate) const DEFAULT_LIMIT: usize = 25;
-
-/// What to look for.
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) enum Wanted {
-    /// Lines with this text, in upper or lower case.
-    Text(String),
-    /// These lines of the state, counted from 0.
-    Lines(Vec<usize>),
-}
 
 /// The elements that match.
 #[derive(Debug, Serialize)]
@@ -73,24 +64,18 @@ fn path(lines: &[&str], at: usize) -> Vec<String> {
     path
 }
 
-pub(crate) fn search(state: &str, wanted: &Wanted, limit: usize) -> Found {
+pub(crate) fn search(state: &str, wanted: &Pattern, limit: usize) -> Result<Found, TooSlow> {
     let lines: Vec<&str> = state.split('\n').collect();
-    let hits: Vec<usize> = match wanted {
-        Wanted::Text(text) => {
-            let text = text.to_lowercase();
-            (0..lines.len()).filter(|&at| lines[at].to_lowercase().contains(&text)).collect()
-        }
-        Wanted::Lines(hits) => hits.iter().copied().filter(|&at| at < lines.len()).collect(),
-    };
+    let hits = wanted.which(lines.iter().map(|line| line.trim()))?;
     let elements: Vec<_> = hits.into_iter().filter_map(|at| Some((at, element_index(lines[at])?))).collect();
     let matches = elements.iter().take(limit);
     let matches = matches.map(|&(at, index)| Match { index, line: lines[at].trim().to_owned(), path: path(&lines, at) }).collect();
-    Found { matches, total: elements.len() }
+    Ok(Found { matches, total: elements.len() })
 }
 
 impl Found {
     /// The result as the model reads it.
-    pub(crate) fn render(&self, named: &str, place: &str) -> String {
+    pub(crate) fn render(&self, named: &Pattern, place: &str) -> String {
         if self.total == 0 {
             return format!("No element matches {named} in {place}. Try another word, or a screenshot.");
         }
@@ -113,7 +98,8 @@ impl Found {
 
 #[cfg(test)]
 mod tests {
-    use super::{Wanted, search};
+    use super::{Found, search};
+    use cua_observe::Pattern;
 
     const STATE: &str = "Hyprland editor [focused] 800x600
 Window: \"Save as\", App: editor.
@@ -123,15 +109,19 @@ Window: \"Save as\", App: editor.
     3 button Save, Secondary Actions: click
   4 button Cancel";
 
-    fn text(text: &str) -> Wanted {
-        Wanted::Text(text.to_owned())
+    fn find(wanted: &Pattern, limit: usize) -> Found {
+        search(STATE, wanted, limit).unwrap()
+    }
+
+    fn text(text: &str) -> Pattern {
+        Pattern::Text(text.to_owned())
     }
 
     #[test]
     fn elements_are_found_with_what_they_are_in() {
-        let found = search(STATE, &text("SAVE"), 25);
+        let found = find(&text("SAVE"), 25);
         assert_eq!(
-            found.render("\"SAVE\"", "editor"),
+            found.render(&text("SAVE"), "editor"),
             "2 matches for \"SAVE\" in editor:\n0 frame Save as\n3 button Save, Secondary Actions: click   (in 0 frame Save as > 1 panel Files)"
         );
         assert_eq!(found.matches[1].index, 3);
@@ -139,18 +129,18 @@ Window: \"Save as\", App: editor.
 
     #[test]
     fn a_limit_shows_how_many_there_are() {
-        let found = search(STATE, &text("button"), 1);
+        let found = find(&text("button"), 1);
         assert_eq!(found.matches.len(), 1);
-        assert!(found.render("\"button\"", "editor").starts_with("2 matches for \"button\" in editor (first 1 shown):\n"));
+        assert!(found.render(&text("button"), "editor").starts_with("2 matches for \"button\" in editor (first 1 shown):\n"));
     }
 
     #[test]
     fn lines_that_are_no_elements_do_not_count() {
-        let found = search(STATE, &Wanted::Lines(vec![0, 1, 4, 99]), 25);
+        let found = find(&Pattern::regex("^Hypr|^Window|label Report$".to_owned(), "").unwrap(), 25);
         assert_eq!(found.matches.iter().map(|found| found.index).collect::<Vec<_>>(), [2]);
         assert_eq!(
-            search(STATE, &text("nowhere"), 25).render("/x/", "editor"),
-            "No element matches /x/ in editor. Try another word, or a screenshot."
+            find(&text("nowhere"), 25).render(&text("nowhere"), "editor"),
+            "No element matches \"nowhere\" in editor. Try another word, or a screenshot."
         );
     }
 }

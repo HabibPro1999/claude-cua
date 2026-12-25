@@ -118,6 +118,11 @@ impl Apps {
         self.known.entry(app.to_owned()).or_default()
     }
 
+    /// Print the next state whole: whoever asks has not seen the one before.
+    pub(crate) fn forget(&mut self, app: &str) {
+        self.known(app).printed = None;
+    }
+
     pub(crate) async fn act(&mut self, app: &str, action: Action) -> Result<(), AppError> {
         let done = self.run(app, action).await;
         // An action that fails can have done a part of its work.

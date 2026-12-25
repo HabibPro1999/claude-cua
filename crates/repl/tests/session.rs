@@ -15,7 +15,11 @@ struct Echo;
 
 impl Host for Echo {
     fn globals(&self) -> &'static str {
-        "host => { globalThis.call = request => host.request(JSON.stringify(request)); globalThis.sleep = ms => host.sleep(ms); globalThis.observe = text => host.write(text, true); }"
+        "host => { globalThis.call = request => host.request(JSON.stringify(request)); globalThis.peek = request => host.peek(JSON.stringify(request)); globalThis.sleep = ms => host.sleep(ms); globalThis.observe = text => host.write(text, true); }"
+    }
+
+    fn peek(&self, request: Value) -> Result<Value, String> {
+        if request == "fail" { Err("the host does not know".to_owned()) } else { Ok(json!({ "known": request })) }
     }
 
     fn call(self: Arc<Self>, request: Value) -> HostFuture {
@@ -237,4 +241,11 @@ async fn files_work_as_in_node() {
     assert_eq!(eval(&session, "try { fs.readFileSync(path.join(dir, 'none')) } catch (error) { error.code }").await, "ENOENT");
     assert_eq!(eval(&session, "fs.rmSync(dir, { recursive: true }); fs.existsSync(dir)").await, "false");
     assert!(error(&session, "require('child_process')").await.contains("There are: fs, fs/promises, path, os."));
+}
+
+#[tokio::test]
+async fn what_the_host_knows_needs_no_await() {
+    let session = start().await;
+    assert_eq!(eval(&session, "peek([1, null]).known.length").await, "2");
+    assert!(error(&session, "peek('fail')").await.contains("the host does not know"));
 }

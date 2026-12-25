@@ -103,7 +103,7 @@ pub(crate) struct CallLog {
 
 impl CallLog {
     /// The log that the environment asks for: none with `CLAUDE_CUA_LOG=0`.
-    pub(crate) fn from_environment() -> Option<Self> {
+    pub(crate) fn from_environment(session: &str) -> Option<Self> {
         let variable = |name| env::var_os(name).filter(|value| !value.is_empty());
         if variable("CLAUDE_CUA_LOG").is_some_and(|value| value == "0") {
             return None;
@@ -115,7 +115,7 @@ impl CallLog {
         Some(Self {
             file: directory.join("calls.jsonl"),
             with_code: variable("CLAUDE_CUA_LOG_CODE").is_some_and(|value| value == "1"),
-            session: format!("claude-cua-{}-{}", Timestamp::now().strftime("%Y%m%d%H%M%S"), std::process::id()),
+            session: session.to_owned(),
         })
     }
 

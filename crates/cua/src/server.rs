@@ -1,6 +1,10 @@
 //! The MCP server: a tool that runs JavaScript, and one that starts over.
 
-use crate::{api, call_log::CallLog, host};
+use crate::{
+    api,
+    call_log::CallLog,
+    host::{self, Host},
+};
 use cua_repl::{Item, Output, Session, SessionError};
 use rmcp::{
     ErrorData, ServerHandler, ServiceExt as _,
@@ -15,6 +19,7 @@ use std::{
     error::Error,
     time::{Duration, Instant},
 };
+use tokio::signal::unix::{SignalKind, signal};
 use tokio_util::sync::CancellationToken;
 
 pub(crate) const DEFAULT_TIMEOUT_MS: u64 = 60_000;
@@ -22,9 +27,34 @@ const MAX_TIMEOUT_MS: u64 = 600_000;
 
 /// Serve one client on standard input and output until it goes away.
 pub(crate) async fn serve() -> Result<(), Box<dyn Error>> {
-    let server = Server { session: host::start_session().await?, log: CallLog::from_environment() };
-    server.serve(stdio()).await?.waiting().await?;
+    let id = host::session_id();
+    let host = Host::new(&id);
+    let server = Server { session: Session::start(host.clone()).await?, log: CallLog::from_environment(&id) };
+    let service = server.serve(stdio()).await?;
+    tokio::select! {
+        end = service.waiting() => drop(end?),
+        () = told_to_stop() => {}
+    }
+    host.close().await;
     Ok(())
+}
+
+/// Wait for a signal that ends the program.
+async fn told_to_stop() {
+    let signals = [SignalKind::interrupt(), SignalKind::terminate(), SignalKind::hangup()];
+    let signals = signals.map(|kind| async move {
+        match signal(kind) {
+            Ok(mut signal) => drop(signal.recv().await),
+            // Then it ends the program as it always does.
+            Err(_) => std::future::pending().await,
+        }
+    });
+    let [interrupt, terminate, hangup] = signals;
+    tokio::select! {
+        () = interrupt => {}
+        () = terminate => {}
+        () = hangup => {}
+    }
 }
 
 struct Server {
@@ -84,7 +114,7 @@ impl Server {
     #[tool(description = api::RESET, annotations(title = "Reset computer-use session", read_only_hint = true))]
     async fn js_reset(&self) -> Result<CallToolResult, ErrorData> {
         self.session.reset().await.map_err(|error| internal(&error))?;
-        Ok(CallToolResult::success(vec![ContentBlock::text("Session reset. Bindings are gone; apps are unchanged.")]))
+        Ok(CallToolResult::success(vec![ContentBlock::text("Session reset. Bindings are gone; apps and browser tabs are unchanged.")]))
     }
 }
 

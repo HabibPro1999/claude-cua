@@ -50,7 +50,7 @@ const NOTES = mkdtempSync(path.join(tmpdir(), "claude-cua-e2e-notes-"));
 mkdirSync(path.join(NOTES, "sites"));
 writeFileSync(path.join(NOTES, "sites/127.0.0.1.md"), "---\nname: Test site\nhosts: 127.0.0.1\n---\n- (2026-01-01) The Save button is under the form\n");
 
-const server = spawn(process.execPath, [path.join(ROOT, "bin/claude-cua.mjs"), "mcp"], { stdio: ["pipe", "pipe", "inherit"], env: { ...process.env, CLAUDE_CUA_NOTES_DIR: NOTES, CLAUDE_CUA_LOG_DIR: path.join(NOTES, "log"), CLAUDE_CUA_STATE_DIR: path.join(NOTES, "sessions") } });
+const server = spawn(process.env.CLAUDE_CUA_PROGRAM ?? path.join(ROOT, "bin/claude-cua.mjs"), ["mcp"], { stdio: ["pipe", "pipe", "inherit"], env: { ...process.env, CLAUDE_CUA_NOTES_DIR: NOTES, CLAUDE_CUA_LOG_DIR: path.join(NOTES, "log"), CLAUDE_CUA_STATE_DIR: path.join(NOTES, "sessions") } });
 let buffer = "";
 const waiting = new Map();
 let nextId = 1;
@@ -349,7 +349,8 @@ nodeRepl.write("---controls\\n" + await tab.getAXState({ interactive: true, view
 const box = await tab.getByRole("button", { name: "Cross button" }).boundingBox();
 nodeRepl.write("box=" + [box.width, box.height, box.x > 400, box.y > 0].join(","));
 const png = await tab.getScreenshot({ target: tab.getByRole("button", { name: "Cross button" }), padding: 0, format: "png", emit: false });
-nodeRepl.write("shot=" + (png.readUInt32BE(16) / png.readUInt32BE(20)).toFixed(2));
+const view = new DataView(png.buffer, png.byteOffset);
+nodeRepl.write("shot=" + (view.getUint32(16) / view.getUint32(20)).toFixed(2));
 await tab.waitForText("Cross button");`,
     expect: [
       /\[\d+\] Iframe "Same origin"\n\s+\[\d+\] button "Same button"\n\s+\[\d+\] paragraph: Inside the same-origin frame/,

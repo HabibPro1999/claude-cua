@@ -28,7 +28,7 @@ const STATE = mkdtempSync(path.join(tmpdir(), "claude-cua-takeover-"));
 
 // One MCP server per session; `js` runs code in it and returns the text of the result.
 function startSession() {
-  const server = spawn(process.execPath, [path.join(ROOT, "bin/claude-cua.mjs"), "mcp"], { stdio: ["pipe", "pipe", "inherit"], env: { ...process.env, CLAUDE_CUA_LOG: "0", CLAUDE_CUA_NOTES: "0", CLAUDE_CUA_STATE_DIR: STATE } });
+  const server = spawn(process.env.CLAUDE_CUA_PROGRAM ?? path.join(ROOT, "bin/claude-cua.mjs"), ["mcp"], { stdio: ["pipe", "pipe", "inherit"], env: { ...process.env, CLAUDE_CUA_LOG: "0", CLAUDE_CUA_NOTES: "0", CLAUDE_CUA_STATE_DIR: STATE } });
   const waiting = new Map();
   let buffer = "";
   let nextId = 1;

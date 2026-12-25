@@ -25,6 +25,8 @@ impl Client {
             Some(directory) => command.env("CLAUDE_CUA_LOG_DIR", directory).env_remove("CLAUDE_CUA_LOG"),
             None => command.env("CLAUDE_CUA_LOG", "0"),
         };
+        // The tests that need the user's Chrome say so.
+        command.env("CLAUDE_CUA_OBU_SOCKET_DIR", "/nonexistent");
         let mut child = command.envs(environment.iter().copied()).spawn().unwrap();
         let (input, output) = (child.stdin.take(), BufReader::new(child.stdout.take().unwrap()).lines());
         let mut client = Self { child, input, output, next_id: 1 };

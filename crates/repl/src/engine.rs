@@ -294,6 +294,15 @@ fn host_object<'js>(ctx: &Ctx<'js>, world: &World, running: &Running) -> rquickj
         })
     };
     object.set("request", Function::new(ctx.clone(), Async(call))?)?;
+    let host = world.host.clone();
+    let peek = move |request: String| {
+        let request = serde_json::from_str(&request).map_err(|error| error.to_string());
+        match request.and_then(|request| host.peek(request)) {
+            Ok(answer) => Answer::Reply(Reply::Json(answer)),
+            Err(message) => Answer::Failed(message),
+        }
+    };
+    object.set("peek", Function::new(ctx.clone(), peek)?)?;
     let gate = world.gate.clone();
     let sleep = move |ms: f64| {
         let time = Duration::try_from_secs_f64(ms / 1000.0).unwrap_or_default();

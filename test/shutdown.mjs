@@ -26,7 +26,7 @@ const URLS = { user: `${BASE}/user.html`, deliverable: `${BASE}/deliverable.html
 await openUserTab(URLS.user);
 await new Promise(resolve => setTimeout(resolve, 1500));
 
-const server = spawn(process.execPath, [path.join(ROOT, "bin/claude-cua.mjs"), "mcp"], { stdio: ["pipe", "pipe", "inherit"], env: { ...process.env, CLAUDE_CUA_LOG: "0", CLAUDE_CUA_NOTES: "0", CLAUDE_CUA_STATE_DIR: mkdtempSync(path.join(tmpdir(), "claude-cua-shutdown-")) } });
+const server = spawn(process.env.CLAUDE_CUA_PROGRAM ?? path.join(ROOT, "bin/claude-cua.mjs"), ["mcp"], { stdio: ["pipe", "pipe", "inherit"], env: { ...process.env, CLAUDE_CUA_LOG: "0", CLAUDE_CUA_NOTES: "0", CLAUDE_CUA_STATE_DIR: mkdtempSync(path.join(tmpdir(), "claude-cua-shutdown-")) } });
 let buffer = "";
 const waiting = new Map();
 server.stdout.setEncoding("utf8");

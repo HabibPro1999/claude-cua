@@ -98,7 +98,7 @@ async fn wrong_calls_say_what_is_wrong() {
     }
     assert!(client.error("cua.waitForTimeout(5)").await.contains("cua.waitForTimeout does not exist. Use cua.sleep(ms)."));
     assert!(client.error("cua.listApp()").await.contains("Did you mean cua.listApps()?"));
-    assert!(client.error("cua.getTab(1)").await.contains("no Chrome tabs yet"));
+    assert!(client.error("cua.getTab(1)").await.contains("Chrome is not connected"));
     assert!(client.error("cua.getApp()").await.contains("expects the id of a running app"));
 }
 
@@ -116,10 +116,11 @@ async fn without_a_desktop_it_still_runs_and_says_so() {
     let empty = Directory::new("no-desktop");
     let path = empty.0.to_str().unwrap();
     let mut client = Client::start(None, &[("XDG_RUNTIME_DIR", path), ("HYPRLAND_INSTANCE_SIGNATURE", "")]).await;
-    let error = client.error("await cua.getState()").await;
-    assert!(error.contains("## claude-cua: computer use") && error.contains("No running Hyprland session"), "{error}");
+    let state = client.js("await cua.getState()").await;
+    assert!(state.contains("## claude-cua: computer use") && state.contains("- apps: No running Hyprland session"), "{state}");
+    assert!(state.contains("- chrome: "), "{state}");
     // The guide is printed once.
-    assert!(!client.error("await cua.getState()").await.contains("## claude-cua"));
+    assert!(!client.js("await cua.getState()").await.contains("## claude-cua"));
     assert!(client.js("cua.help('apps')").await.starts_with("## App (Omarchy"));
 }
 

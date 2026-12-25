@@ -1,17 +1,20 @@
 //! claude-cua: computer use for Claude Code.
 //!
 //! One MCP server with one tool, a JavaScript session with a `cua` global. The code runs in
-//! [`cua_repl`], and what it asks for happens in [`cua_desktop`].
+//! [`cua_repl`], and what it asks for happens in [`cua_desktop`] and [`cua_chrome`].
 
+mod action;
 mod api;
 mod apps;
 mod call_log;
 mod host;
 mod search;
 mod server;
+mod tabs;
 
 use clap::{Parser, Subcommand};
-use cua_repl::Item;
+use cua_repl::{Item, Session};
+use host::Host;
 use std::{error::Error, io, process::ExitCode, time::Duration};
 use tokio_util::sync::CancellationToken;
 
@@ -56,12 +59,15 @@ async fn main() -> Result<ExitCode, Box<dyn Error>> {
 }
 
 async fn run_once(code: &str, limit: Duration) -> Result<ExitCode, Box<dyn Error>> {
-    let output = host::start_session().await?.run(code, limit, CancellationToken::new()).await?;
+    let host = Host::new(&host::session_id());
+    let output = Session::start(host.clone()).await?.run(code, limit, CancellationToken::new()).await;
+    host.close().await;
+    let output = output?;
     for item in &output.items {
         match item {
             Item::Text(text) => println!("{text}"),
             Item::Image { data, media_type } => {
-                println!("[{media_type}, {} KB. app.getScreenshot({{ path }}) saves it]", data.len() / 4 * 3 / 1024);
+                println!("[{media_type}, {} KB. getScreenshot({{ path }}) saves it]", data.len() / 4 * 3 / 1024);
             }
         }
     }

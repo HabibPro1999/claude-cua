@@ -29,8 +29,15 @@ pub type HostFuture = Pin<Box<dyn Future<Output = Result<Reply, String>> + Send>
 /// What the code can do besides computing.
 pub trait Host: Send + Sync + 'static {
     /// JavaScript for a function that defines the globals of the session. It gets an object
-    /// with `request(json)`, `write(text, isObservation)`, `inspect(value)` and `sleep(ms)`.
+    /// with `request(json)`, `peek(json)`, `write(text, isObservation)`, `inspect(value)` and
+    /// `sleep(ms)`.
     fn globals(&self) -> &str;
+
+    /// Answer `peek(json)` at once, with what is known already.
+    ///
+    /// # Errors
+    /// With a message for the error that the code gets.
+    fn peek(&self, request: serde_json::Value) -> Result<serde_json::Value, String>;
 
     /// Do what `request(json)` asks for. The future is dropped when the call is stopped.
     fn call(self: Arc<Self>, request: serde_json::Value) -> HostFuture;

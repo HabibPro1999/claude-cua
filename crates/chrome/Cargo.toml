@@ -1,0 +1,21 @@
+[package]
+name = "cua-chrome"
+description = "Reads and operates tabs of the user's own Chrome through the Open Browser Use extension."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+base64.workspace = true
+cua-observe.workspace = true
+futures-util.workspace = true
+rustix.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "sync", "time"] }
+tokio-util = { workspace = true, features = ["rt"] }
+
+[lints]
+workspace = true
