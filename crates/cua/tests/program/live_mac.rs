@@ -9,7 +9,7 @@ use crate::client::Client;
 async fn calculator_is_operated() {
     let mut client = Client::start(None, &[]).await;
     let state = client.js("var app = await cua.getApp('Calculator')").await;
-    assert!(state.contains("## App (macOS") && state.contains("Menu bar of Calculator: ") && state.contains("ID: Seven"), "{state}");
+    assert!(state.contains("## App (macOS") && state.contains("ID: Seven"), "{state}");
 
     // The key that clears is "AllClear" on an empty display, and "Clear" after input.
     let press = "for (const ids of [['AllClear', 'Clear'], ['Six'], ['Multiply'], ['Seven'], ['Equals']]) {
@@ -22,11 +22,12 @@ async fn calculator_is_operated() {
     client.js("await app.pressKey('Escape'); await app.pressKey(['1', 'ArrowUp'])").await;
     let error = client.error("await app.pressKey('cmd+comma')").await;
     assert!(error.contains("cannot press \",\" with modifiers"), "{error}");
-    let found = client.js("var [equals] = await app.find('Equals'); Number.isInteger(equals.index)").await;
-    assert!(found.contains("1 match for \"Equals\" in Calculator:") && found.ends_with("true"), "{found}");
+    let found = client.js("await app.find('Equals')").await;
+    assert!(found.contains("1 match for \"Equals\" in Calculator:") && found.contains(" button Equals "), "{found}");
 
-    let menus = client.js("(await app.menuItems()).includes('View') + ' ' + (await app.windows({ emit: false })).join()").await;
-    assert!(menus.ends_with("true Calculator"), "{menus}");
+    let menus = client.js("await app.menuItems()").await;
+    assert!(menus.starts_with("Menu bar of Calculator: ") && menus.contains("View"), "{menus}");
+    assert!(client.js("await app.windows()").await.contains("Calculator"));
     client.js("await app.menu('view', 'scientific'); await app.waitForText(/ID: Sine/, { timeoutMs: 5000 })").await;
     client.js("await app.menu('View', 'Basic'); await app.waitForText(/ID: Sine/, { gone: true, timeoutMs: 5000 })").await;
     let error = client.error("await app.menu('View', 'Nope')").await;

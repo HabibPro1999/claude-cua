@@ -30,8 +30,8 @@ They need no desktop, and GitHub Actions runs them on Linux and macOS.
 
 ## Tests on the desktop
 
-These work in real apps, so they only run when you ask for them. The first three leave you the
-focus:
+These work in real apps, so they only run when you ask for them. Those that say nothing about
+the focus leave it to you:
 
 ```sh
 # In background tabs of your Chrome: each file in crates/cua/tests/program/steps is one js call
@@ -39,7 +39,7 @@ cargo test -p claude-cua --test program browser -- --ignored --nocapture
 # In a Zenity dialog on a hidden workspace, from the MCP call to the app
 cargo test -p claude-cua --test program live -- --ignored
 cargo test -p cua-desktop --test background -- --ignored
-# In a Chrome window of its own, which opens on the desktop
+# In a Chrome window of its own, on a hidden workspace
 cargo test -p cua-desktop --test chromium -- --ignored
 # With the focus, the pointer and the clipboard
 cargo test -p cua-desktop --test focus -- --ignored --test-threads=1
